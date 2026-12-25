@@ -52,6 +52,8 @@ impl WindowMode {
 }
 
 words!(Intro { Normal = "normal", Fast = "fast", Skip = "skip" });
+// (optional manual transmission, DECISIONS.md D63: default automatic = the original)
+words!(Transmission { Automatic = "automatic", Manual = "manual" });
 // (the text language: the five the original takes from the console, in the game's own numbering 0..4 - the string
 // table's blocks, the subtitle column; docs/UI.md "Languages")
 words!(Language { English = "english", Spanish = "spanish", French = "french", German = "german", Italian = "italian" });
@@ -205,6 +207,8 @@ pub struct GameSettings {
     /// for PCs with little RAM (GitHub #61, DECISIONS.md D59): sound clips nothing plays are kept to 64 MB instead of 256 MB
     /// (they are read again when asked for); the sound and picture are the same
     pub low_memory: bool,
+    /// optional manual transmission (GitHub #67, DECISIONS.md D63; default automatic = original)
+    pub transmission: Transmission,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -254,7 +258,7 @@ impl Default for Settings {
                 texture_filtering: TexFilter::Original,
                 backend: Backend::Auto,
             },
-            game: GameSettings { intro: Intro::Normal, shadow_resolution: ShadowRes::Original, draw_distance: Scale::Original, detail_level: Scale::Original, stick_dead_zone: 0, language: Language::English, player_name: String::new(), low_memory: false },
+            game: GameSettings { intro: Intro::Normal, shadow_resolution: ShadowRes::Original, draw_distance: Scale::Original, detail_level: Scale::Original, stick_dead_zone: 0, language: Language::English, player_name: String::new(), low_memory: false, transmission: Transmission::Automatic },
             paths: Paths { data_dir: String::new(), screenshots: String::new() },
             launcher: LauncherSettings { language: String::new(), check_updates: true },
             extra: Table::new(),
@@ -348,6 +352,7 @@ impl Settings {
         s.game.language = r.word(gt, "game.language", "language", d.game.language, Language::parse, Language::WORDS);
         s.game.player_name = clean_player_name(&r.string(gt, "game.player_name", "player_name", &d.game.player_name));
         s.game.low_memory = r.boolean(gt, "game.low_memory", "low_memory", d.game.low_memory);
+        s.game.transmission = r.word(gt, "game.transmission", "transmission", d.game.transmission, Transmission::parse, Transmission::WORDS);
         s.game.stick_dead_zone = r.uint(gt, "game.stick_dead_zone", "stick_dead_zone", d.game.stick_dead_zone, |n| n <= 50 && n % 5 == 0, "0 .. 50 in steps of 5");
         let pt = sub(t, "paths");
         s.paths.data_dir = r.string(pt, "paths.data_dir", "data_dir", &d.paths.data_dir);
@@ -399,6 +404,7 @@ impl Settings {
         put(&mut t, "game", "language", g.language.word().into());
         put(&mut t, "game", "player_name", clean_player_name(&g.player_name).into());
         put(&mut t, "game", "low_memory", g.low_memory.into());
+        put(&mut t, "game", "transmission", g.transmission.word().into());
         put(&mut t, "paths", "data_dir", p.data_dir.clone().into());
         put(&mut t, "paths", "screenshots", p.screenshots.clone().into());
         put(&mut t, "launcher", "language", l.language.clone().into());
@@ -419,8 +425,8 @@ impl Settings {
     pub fn summary(&self) -> String {
         let (d, g) = (&self.display, &self.game);
         format!(
-            "window_mode={} resolution={} vsync={} fps_cap={} intro={} (aspect={} upscaler={} render_scale={} aa={} monitor={} backend={})",
-            d.window_mode.word(), d.resolution.text(), d.vsync, d.fps_cap, g.intro.word(), d.aspect.word(), d.upscaler.word(), d.render_scale, d.aa.word(), d.monitor, d.backend.word()
+            "window_mode={} resolution={} vsync={} fps_cap={} intro={} transmission={} (aspect={} upscaler={} render_scale={} aa={} monitor={} backend={})",
+            d.window_mode.word(), d.resolution.text(), d.vsync, d.fps_cap, g.intro.word(), g.transmission.word(), d.aspect.word(), d.upscaler.word(), d.render_scale, d.aa.word(), d.monitor, d.backend.word()
         )
     }
 }
