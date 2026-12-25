@@ -301,10 +301,10 @@ impl Abilities {
         full * (1.0 + 0.3 * self.levels[i] as f32)
     }
 
-    /// The ability can be fired with any gauge above its MinGaugeThreshold; it then runs
-    /// until the gauge is empty.
+    /// Firing requires a full charge (F-23098 -> F-51123 check the banked charge count, earned
+    /// when the gauge reaches 1.0 in F-75610; MinGaugeThreshold is not read on activation).
     pub fn ready(&self) -> bool {
-        !self.running && self.meter > self.tune().min_gauge.max(0.02)
+        !self.running && self.meter >= 1.0
     }
 
     /// World time scale: Zone slows everything down.
@@ -317,8 +317,8 @@ impl Abilities {
         }
     }
 
-    /// Step 19e, the Agro power-up (sub_8237E638): the car's ability is made `kind`
-    /// (sub_82338A48), its gauge full and running (sub_823383C8). Returns the one it was.
+    /// Step 19e, the Agro power-up (F-68975): the car's ability is made `kind`
+    /// (F-36012), its gauge full and running (F-77604). Returns the one it was.
     pub fn powerup_run(&mut self, kind: Kind) -> Kind {
         let prev = self.kind;
         self.kind = kind;
@@ -328,7 +328,7 @@ impl Abilities {
         prev
     }
 
-    /// Its end (sub_8237E690): stopped (sub_82338388) and the car's own ability back.
+    /// Its end (F-50212): stopped (F-71290) and the car's own ability back.
     pub fn powerup_stop(&mut self, prev: Kind) {
         self.running = false;
         self.active = 0.0;
@@ -395,7 +395,7 @@ impl Abilities {
 
         let near_miss = false;
         let dtg = dt * self.time_scale();
-        // ---- the gauge (specialAbility, 0x82338798): it only grows with speed - above
+        // ---- the gauge (specialAbility, F-65241): it only grows with speed - above
         // ThresholdSpeed, faster the further above; below it, and for a moment after every
         // collision, it runs down; while the ability runs it drains at its own rate, in game
         // time, and the ability ends when it is empty ----
@@ -541,5 +541,24 @@ mod original_tune_tests {
         assert_eq!((t.drain, t.in_time, t.out_time, t.increase), (0.5, 2.0, 1.0, 0.025));
         assert_eq!(t.reach, 200.0f32 * 0.9);
         assert_eq!(t.agro.force, Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    /// Activation requires a full charge (1.0) regardless of MinGaugeThreshold (F-23098, F-51123, F-75610).
+    #[test]
+    fn ready_requires_full_meter() {
+        let mut ab = Abilities::new();
+        for (i, kind) in Kind::ALL.iter().enumerate() {
+            ab.kind = *kind;
+            ab.tunes[i].min_gauge = if matches!(kind, Kind::Zone | Kind::Agro) { 0.0 } else { 0.1 };
+            ab.running = false;
+            for meter in [0.0, 0.03, 0.15, 0.5, 0.99] {
+                ab.meter = meter;
+                assert!(!ab.ready(), "{kind:?} should not be ready at meter {meter}");
+            }
+            ab.meter = 1.0;
+            assert!(ab.ready(), "{kind:?} should be ready at full meter");
+            ab.running = true;
+            assert!(!ab.ready(), "{kind:?} should not be ready while running");
+        }
     }
 }
