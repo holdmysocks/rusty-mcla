@@ -12,14 +12,14 @@ An unofficial PC port of *Midnight Club: Los Angeles* (Complete Edition), writte
 It is a new game engine that reads the original game's own data from **your copy of the disc** and runs the game natively on PC
 (Vulkan, DirectX 12 and Metal through wgpu). Nothing of the original game is included in this repository or in its releases.
 
-> **Status: early development.** The game runs from data built from your disc image by the launcher. Early releases (currently 0.6.1) are
+> **Status: early development.** The game runs from data built from your disc image by the launcher. Early releases (currently 0.25.0) are
 > published on the Releases page, but many things still differ from the original and bugs are expected.
 
 ## What you need
 
 - **Your own copy of the game:** a disc image (`.iso`) of the Xbox 360 *Midnight Club: Los Angeles, Complete Edition (USA, Europe)*,
   legally obtained. This project does not provide it, does not help find it, and will not accept requests for it.
-- Windows 10 or 11 (Linux and macOS are planned).
+- Windows 10 or 11 (Linux and macOS are planned). Running the Windows launcher through **Wine / Proton** (for example via RecompLauncher) requires the **WebView2 Evergreen Runtime** installed in the prefix (via Winetricks).
 - A graphics card with Vulkan or DirectX 12 support, and enough free disk space for the game data built from your disc.
 
 ## How it works

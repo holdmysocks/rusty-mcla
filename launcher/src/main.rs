@@ -717,6 +717,15 @@ fn main() {
     logging::info(&format!("settings theme={} language={}", settings.theme, settings.language));
 
     let selftest_out = std::env::var_os("RUSTY_MCLA_SELFTEST").map(PathBuf::from);
+    let selftest = selftest_out.is_some();
+    if cfg!(target_os = "windows") && !selftest {
+        if let Err(e) = tauri::webview_version() {
+            let msg = startup_error_message(&e.to_string(), Some(&log_path));
+            logging::error(&format!("webview2 runtime check failed: {e}"));
+            platform::show_error_dialog("Rusty MCLA", &msg);
+            std::process::exit(1);
+        }
+    }
     let updater = update::Updater::new(&user_dir, &root, &exe);
     if updated {
         logging::info(&format!("started after a self-update: launcher {}", updater.running_version()));
@@ -820,8 +829,57 @@ fn main() {
         })
         .run(tauri::generate_context!());
     if let Err(e) = result {
+        let msg = startup_error_message(&e.to_string(), Some(&log_path));
         logging::error(&format!("launcher failed to run: {e}"));
+        if !selftest {
+            platform::show_error_dialog("Rusty MCLA", &msg);
+        }
         std::process::exit(1);
     }
     logging::info("launcher closed");
+}
+
+/// Builds a user-friendly startup failure message (shown in a native dialog when WebView2 or Tauri fails to start).
+fn startup_error_message(detail: &str, log_path: Option<&Path>) -> String {
+    let lower = detail.to_ascii_lowercase();
+    let webview = lower.contains("webview") || lower.contains("edge") || lower.contains("runtime");
+    let mut msg = if webview {
+        "Rusty MCLA could not start because the Microsoft Edge WebView2 Evergreen Runtime is missing or could not be loaded.\n\n\
+         Windows: install the WebView2 Evergreen Runtime from Microsoft.\n\
+         Linux / Proton (including RecompLauncher): install WebView2 Evergreen Runtime in your Wine/Proton prefix using Winetricks."
+            .to_string()
+    } else {
+        "Rusty MCLA failed to start.\n\n\
+         If you are running on Linux / Proton, make sure the Microsoft Edge WebView2 Evergreen Runtime is installed in your Wine/Proton prefix via Winetricks."
+            .to_string()
+    };
+    if let Some(p) = log_path {
+        msg.push_str(&format!("\n\nLog file:\n{}", p.display()));
+    } else {
+        msg.push_str("\n\nLogs are saved in %LOCALAPPDATA%\\RustyMCLA\\logs.");
+    }
+    if !detail.trim().is_empty() {
+        msg.push_str(&format!("\n\nDetails:\n{}", detail.trim()));
+    }
+    msg
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn startup_error_mentions_webview2_proton_and_log_path() {
+        let p = Path::new("C:\\logs\\launcher.log");
+        let wv = startup_error_message("WebView2 runtime not found", Some(p));
+        assert!(wv.contains("WebView2 Evergreen Runtime"));
+        assert!(wv.contains("Winetricks"));
+        assert!(wv.contains("C:\\logs\\launcher.log"));
+        assert!(wv.contains("WebView2 runtime not found"));
+
+        let other = startup_error_message("unexpected init failure", None);
+        assert!(other.contains("Rusty MCLA failed to start"));
+        assert!(other.contains("Winetricks"));
+        assert!(other.contains("%LOCALAPPDATA%\\RustyMCLA\\logs"));
+    }
 }
