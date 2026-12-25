@@ -38,7 +38,7 @@ pub mod solver;
 pub mod sst;
 mod engine;
 mod engine_curve;
-mod transmission;
+pub mod transmission;
 mod tyre;
 #[cfg(test)]
 mod original_math_tests;
@@ -47,4 +47,5 @@ mod original_math_tests;
 
 pub use car::{CarInput, CarParams, CarState};
 pub use collision::{SectorMesh, WorldCollider};
+pub use transmission::{ShiftInput, TransmissionMode};
 pub mod vehsim;

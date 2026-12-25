@@ -2010,6 +2010,7 @@ pub async fn step_async(st: &mut CarState, p: &CarParams, vt: &VehTune, input: C
     // Not for computer drivers, replays or the older bike path. MCLA_DBG_A2: the raw triggers and the
     // port's older reverse rule, the pad every tick. ----
     let raw_input = input;
+    let manual_mode = input.manual && !input_ai;
     let pad_exact = !input_ai && !input.animated && !REPLAY_STEER.load(std::sync::atomic::Ordering::Relaxed) && !bike_old(vt) && !dbg_flag("MCLA_DBG_A2") && !dbg_flag("MCLA_DBG_Z2");
     let mut input = input;
     if pad_exact {
@@ -2049,6 +2050,9 @@ pub async fn step_async(st: &mut CarState, p: &CarParams, vt: &VehTune, input: C
         }
     } else {
         vs.pad = super::pad::PadHeld::default();
+        if manual_mode && vs.gear < 0 {
+            std::mem::swap(&mut input.throttle, &mut input.brake);
+        }
     }
     // (damaged out, chassis +592 bit 0x04 - set on any car by the damage-out F-70073, the car's damage at its
     // MaxDamage until a reset: the update F-17997 writes the pedals over the pad's every tick - throttle +136 0,
@@ -2177,6 +2181,11 @@ pub async fn step_async(st: &mut CarState, p: &CarParams, vt: &VehTune, input: C
         if (replay_way < 0) != (vs.gear < 0) {
             vs.gear = if replay_way < 0 { -1 } else { 1 };
             vs.shift_timer = 0.0;
+        }
+    } else if manual_mode {
+        // Manual mode (D63): reverse is chosen explicitly by shifting, never by holding brake.
+        if vs.gear == 0 {
+            vs.gear = 1;
         }
     } else if !dbg_flag("MCLA_DBG_Z2") && vs.way_after != 0 {
         // (Z2: the pad's code runs between a tick's vehicle update and its physics step - the way
@@ -2443,6 +2452,13 @@ TUNEINPUT {:?} nitro {:?} steering limit {:?}", t.engine.s, t.trans.s, vt.sync_t
                 vs.rev.timer = 0.0;
             }
         }
+        if manual_mode && !held && vs.gear != 0 && vs.air_time <= 0.0 && !(vs.gear == 1 && vs.burn > 0.0) {
+            let cut = super::transmission::manual_redline_cut(vs.rev.on, vs.engine_w, e.max_rpm * RPM);
+            vs.rev.on = cut;
+            if cut {
+                allowed = 0.0;
+            }
+        }
         if vs.gear < 0 { input.brake = allowed; } else { input.throttle = allowed; }
         vs.rev.left = allowed;
     }
@@ -2528,15 +2544,17 @@ TUNEINPUT {:?} nitro {:?} steering limit {:?}", t.engine.s, t.trans.s, vt.sync_t
     vs.gear = automatic.gear;
     vs.shift_timer = if forced == 0 { automatic.elapsed } else { 1.0 };
     vs.shift_mod = automatic.modulation;
-    // (manual gears: a shift asked for by the pad, in a forward gear - up while there is a gear
-    // above, F-54646; down not below first, F-31773; the gear is set as the automatic's
-    // own shifts set it, F-59013)
-    if input.manual && !input_ai && forced == 0 && vs.gear >= 1 {
-        let to = vs.gear + input.shift.signum() as i32;
-        let ok = if to < vs.gear { can_shift_down(vs.gear) } else { to <= t.trans.gears as i32 - 2 };
-        if to != vs.gear && ok {
+    // (manual gears, D63: F-54646 / F-31773 forward shifts plus explicit reverse transition
+    // when stopped/slow; the gear is set as the automatic's own shifts set it, F-59013)
+    if manual_mode && forced == 0 {
+        let to = super::transmission::manual_shift(vs.gear, input.shift, t.trans.gears as i32 - 2, fwd_speed);
+        if to != vs.gear {
             vs.gear = to;
             vs.shift_timer = 0.0;
+            vs.rev.on = false;
+            vs.rev.timer = 0.0;
+            vs.pad.pedals.way = if to < 0 { -1 } else { 1 };
+            vs.pad.pedals.state = if to < 0 { 2 } else { 1 };
         }
     }
     if forced == 0 {
@@ -2548,7 +2566,9 @@ TUNEINPUT {:?} nitro {:?} steering limit {:?}", t.engine.s, t.trans.s, vt.sync_t
     // The rule is this port's own - throttle and brake as it has them - only its place in the tick
     // is the original's: the step's contact callbacks find the new way, the next update drives in it.)
     vs.way_after = 0;
-    if pad_exact && replay_way == 0 && forced == 0 {
+    if manual_mode && replay_way == 0 && forced == 0 {
+        vs.way_after = if vs.gear < 0 { -1 } else { 1 };
+    } else if pad_exact && replay_way == 0 && forced == 0 {
         // (A2: the pad's own choice - made anew, on its frame's tick, just ahead of the physics step)
         vs.way_after = vs.pad.pedals.way as i32;
     } else if !dbg_flag("MCLA_DBG_Z2") && replay_way == 0 && forced == 0 {
@@ -3361,12 +3381,21 @@ TUNEINPUT {:?} nitro {:?} steering limit {:?}", t.engine.s, t.trans.s, vt.sync_t
             // (the stomp test, mcPlayerInput A-48966..A-35065, on input +12 as the frame before left it - after its
             // cruise - and this frame's pedal before the cruise remakes it)
             let throttle_was = vs.pad.pedals.throttle;
-            vs.pad.pedals = super::pad::pedals(vs.pad.pedals, &t.input, &super::pad::PedalIn { rt, lt, speed: speed224, forward, bike: vt.bike });
-            let mut stomp = super::pad::stomp(throttle_was, vs.pad.pedals.throttle, 0.5 * (1.0 / dt.max(1e-4)), &t.input);
+            let manual_pad = raw_input.manual && !raw_input.ai;
+            vs.pad.pedals = if manual_pad {
+                super::pad::manual_pedals(rt, lt, vs.gear, &t.input)
+            } else {
+                super::pad::pedals(vs.pad.pedals, &t.input, &super::pad::PedalIn { rt, lt, speed: speed224, forward, bike: vt.bike })
+            };
+            let mut stomp = if manual_pad {
+                false
+            } else {
+                super::pad::stomp(throttle_was, vs.pad.pedals.throttle, 0.5 * (1.0 / dt.max(1e-4)), &t.input)
+            };
             vs.kick_fwd = Some(forward);
             vs.pad.handbrake = raw_input.handbrake;
             if replay_way == 0 && forced == 0 {
-                vs.way_after = vs.pad.pedals.way as i32;
+                vs.way_after = if manual_pad { if vs.gear < 0 { -1 } else { 1 } } else { vs.pad.pedals.way as i32 };
             }
             // (RB4, the cruise F-43388, after the pedals and ahead of the steering: on a road with a speed
             // limit a half-pressed trigger holds that speed. The limit is the world's: `CRUISE_LIMIT_MPH`.)
@@ -9466,5 +9495,229 @@ mod tire_fric_tests {
             n += 1;
         }
         assert_eq!(n, 6000);
+    }
+}
+
+#[cfg(test)]
+mod manual_transmission_tests {
+    use super::*;
+    use mcla_formats::rage::simtune::{AeroTune, DrivetrainTune, EngineScalars, EngineTune, GyroTune, InputTune, SimScalars, SimTune, TransScalars, TransTune, WheelTune};
+
+    fn synthetic_car() -> (CarParams, WorldCollider) {
+        let wt = WheelTune {
+            radius: 0.32,
+            width: 0.24,
+            disp_limit_lat: 0.08,
+            disp_limit_long: 0.08,
+            disp_limit_vert: 0.05,
+            damp_coef_lat: 0.2,
+            damp_coef_long: 0.2,
+            steering_limit: 0.55,
+            brake_coef: 1.0,
+            handbrake_coef: 1.0,
+            travel_limit: 0.08,
+            travel_extent: 0.18,
+            suspension_limit: 0.16,
+            suspension_extent: 0.19,
+            suspension_clamp: 2.0,
+            suspension_factor: 1.25,
+            suspension_damp_coef: 0.11,
+            suspension_damp_factor: 1.0,
+            optimum_slip: 0.15,
+            static_fric: 2.0,
+            sliding_fric: 1.75,
+            ..Default::default()
+        };
+        let mut st = SimTune {
+            s: SimScalars {
+                mass: 1200.0,
+                size_x: 1.8,
+                size_y: 1.35,
+                size_z: 4.2,
+                inertia_x: 2.2,
+                inertia_y: 1.7,
+                inertia_z: 5.0,
+                bound_gravity: 1.0,
+                bound_friction: 0.5,
+                rev_limit_min: 0.1,
+                rev_limit_max: 0.5,
+                rev_limit_delay: 0.75,
+                rev_limit_throttle_rate: -2.0,
+                bound_clearance: 0.25,
+                ..Default::default()
+            },
+            drivetrain_type: 0,
+            wheel_front: wt.clone(),
+            wheel_back: wt,
+            engine: EngineTune {
+                s: EngineScalars {
+                    inertia: 0.15,
+                    max_hp: 300.0,
+                    idle_rpm: 1000.0,
+                    opt_rpm: 6000.0,
+                    max_rpm: 7500.0,
+                    engage_rpm: 2000.0,
+                    engage_cvt: 3.0,
+                    gcl: 0.15,
+                    upshift_throttle: 0.5,
+                    downshift_throttle: 0.5,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            trans: TransTune {
+                gears: 8, // R, N, 1..6
+                max_downshifts: 2,
+                s: TransScalars {
+                    rev_gear_mph: 35.0,
+                    low_gear_mph: 32.0,
+                    high_gear_mph: 185.0,
+                    upshift_bias: 0.0,
+                    upshift_bias_low: 0.4,
+                    downshift_bias_min: 0.1,
+                    downshift_bias_max: 0.5,
+                    gear_bias: 0.4,
+                    gear_change_delay: 0.5,
+                    gear_change_inertia: 0.3,
+                    gear_change_match_rpm: 45.0,
+                    shift_modulator_approach: 0.4,
+                    shift_modulator_decay: 0.2,
+                },
+            },
+            powertrain: DrivetrainTune { inertia: 3.0, ang_drag: 25.0, brake_dynamic_coef: 1.0, brake_static_coef: 1.2, diff_low_speed_limit: 1.25, diff_high_speed_limit: 1.03, diff_high_limit_speed: 50.0 },
+            freetrain: DrivetrainTune { inertia: 2.0, ang_drag: 10.0, brake_dynamic_coef: 1.0, brake_static_coef: 1.2, diff_low_speed_limit: 1.25, diff_high_speed_limit: 1.03, diff_high_limit_speed: 50.0 },
+            aero: AeroTune { drag_min: 0.3, drag_max: 0.35, down: 0.5, ..Default::default() },
+            gyro: GyroTune { turn: 0.0, ..Default::default() },
+            input: InputTune { throttle_input_exp: 1.0, brake_input_exp: 1.0, steer_input_exp: 1.0, steer_rate: 5.0, return_rate: 5.0, auto_reverse_input: 0.2, auto_reverse_speed: 2.0, ..Default::default() },
+            ..Default::default()
+        };
+        let vt = VehTune::new(st);
+        let params = CarParams {
+            mass: 1200.0,
+            wheel_pos: [
+                Vec3::new(-0.8, 0.0, -1.3),
+                Vec3::new(0.8, 0.0, -1.3),
+                Vec3::new(-0.8, 0.0, 1.3),
+                Vec3::new(0.8, 0.0, 1.3),
+            ],
+            wheel_radius: 0.32,
+            wheel_width: 0.24,
+            susp_rest: 0.2,
+            susp_travel: 0.2,
+            spring: 42000.0,
+            damper: 4200.0,
+            veh: Some(std::sync::Arc::new(vt)),
+            ..Default::default()
+        };
+        let mut world = WorldCollider::default();
+        // Use 8 m tiled quads (matching city polygons) so wheel contacts stay grounded.
+        world.sectors.insert(0, super::super::collision::SectorMesh::build((-8..8).flat_map(|x| (-64..64).flat_map(move |z| {
+            let (x0, z0) = (x as f32 * 8.0, z as f32 * 8.0);
+            [[Vec3::new(x0, 0.0, z0), Vec3::new(x0, 0.0, z0 + 8.0), Vec3::new(x0 + 8.0, 0.0, z0)],
+             [Vec3::new(x0 + 8.0, 0.0, z0), Vec3::new(x0, 0.0, z0 + 8.0), Vec3::new(x0 + 8.0, 0.0, z0 + 8.0)]]
+        })).collect()));
+        (params, world)
+    }
+
+    fn settle(state: &mut CarState, params: &CarParams, world: &WorldCollider, manual: bool) {
+        let dt = 1.0 / 60.0;
+        for _ in 0..90 {
+            state.step(params, CarInput { manual, ..Default::default() }, world, dt);
+        }
+    }
+
+    #[test]
+    fn manual_holds_first_at_redline_and_automatic_upshifts() {
+        let (params, world) = synthetic_car();
+        let dt = 1.0 / 60.0;
+
+        let mut auto_state = CarState::new(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        settle(&mut auto_state, &params, &world, false);
+        let mut auto_upshifted = false;
+        for _ in 0..480 {
+            auto_state.step(&params, CarInput { throttle: 1.0, manual: false, ..Default::default() }, &world, dt);
+            if auto_state.gear > 1 {
+                auto_upshifted = true;
+                break;
+            }
+        }
+        assert!(auto_upshifted, "automatic mode must auto-upshift (gear={})", auto_state.gear);
+
+        let mut man_state = CarState::new(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        settle(&mut man_state, &params, &world, true);
+        let mut hit_limiter = false;
+        for _ in 0..480 {
+            man_state.step(&params, CarInput { throttle: 1.0, manual: true, ..Default::default() }, &world, dt);
+            assert_eq!(man_state.gear, 1, "manual mode must stay in 1st without shift input");
+            if man_state.veh.as_ref().unwrap().rev.on {
+                hit_limiter = true;
+            }
+        }
+        assert!(hit_limiter || man_state.rpm > 6800.0, "manual mode must reach redline limiter in 1st (rpm={})", man_state.rpm);
+        let max_rpm = params.veh.as_ref().unwrap().t.engine.s.max_rpm;
+        assert!(man_state.rpm <= max_rpm + 200.0, "engine rpm {} should stay near limiter {}", man_state.rpm, max_rpm);
+    }
+
+    #[test]
+    fn manual_shift_edges_clamp_and_reverse_transition() {
+        let (params, world) = synthetic_car();
+        let dt = 1.0 / 60.0;
+        let mut st = CarState::new(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        settle(&mut st, &params, &world, true);
+
+        // Brake held at standstill in 1st must NOT auto-shift into Reverse.
+        for _ in 0..120 {
+            st.step(&params, CarInput { brake: 1.0, manual: true, ..Default::default() }, &world, dt);
+        }
+        assert_eq!(st.gear, 1, "holding brake in 1st must not auto-reverse in manual mode");
+        assert!(st.fwd_speed() > -0.5, "car must not accelerate backwards while in 1st");
+
+        // Explicit downshift while stopped enters Reverse (-1); downshift again clamps at -1.
+        st.step(&params, CarInput { manual: true, shift: -1, ..Default::default() }, &world, dt);
+        assert_eq!(st.gear, -1);
+        st.step(&params, CarInput { manual: true, shift: -1, ..Default::default() }, &world, dt);
+        assert_eq!(st.gear, -1);
+
+        // Gas (throttle) drives backwards in Reverse.
+        for _ in 0..120 {
+            st.step(&params, CarInput { throttle: 1.0, manual: true, ..Default::default() }, &world, dt);
+        }
+        assert!(st.fwd_speed() < -2.0, "gas in manual reverse should move backwards, got {}", st.fwd_speed());
+
+        // Upshift from Reverse returns to 1st; sequential upshifts clamp at 6.
+        st.step(&params, CarInput { manual: true, shift: 1, ..Default::default() }, &world, dt);
+        assert_eq!(st.gear, 1);
+        for expected in 2..=6 {
+            st.step(&params, CarInput { manual: true, shift: 1, ..Default::default() }, &world, dt);
+            assert_eq!(st.gear, expected);
+        }
+        st.step(&params, CarInput { manual: true, shift: 1, ..Default::default() }, &world, dt);
+        assert_eq!(st.gear, 6, "manual gear must clamp at top gear");
+        // Shift back down to 1st; should clamp above R if moving fast.
+        for _ in 0..5 {
+            st.step(&params, CarInput { manual: true, shift: -1, ..Default::default() }, &world, dt);
+        }
+        assert_eq!(st.gear, 1);
+    }
+
+    #[test]
+    fn manual_high_gear_at_low_speed_bogs_down() {
+        let (params, world) = synthetic_car();
+        let dt = 1.0 / 60.0;
+
+        let mut low = CarState::new(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        settle(&mut low, &params, &world, true);
+        let mut high = CarState::new(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        settle(&mut high, &params, &world, true);
+        for _ in 0..5 {
+            high.step(&params, CarInput { manual: true, shift: 1, ..Default::default() }, &world, dt);
+        }
+        assert_eq!(high.gear, 6);
+
+        for _ in 0..120 {
+            low.step(&params, CarInput { throttle: 1.0, manual: true, ..Default::default() }, &world, dt);
+            high.step(&params, CarInput { throttle: 1.0, manual: true, ..Default::default() }, &world, dt);
+        }
+        assert!(low.fwd_speed() > high.fwd_speed() + 2.0, "6th gear from standstill should bog down vs 1st (1st={:.2}, 6th={:.2})", low.fwd_speed(), high.fwd_speed());
     }
 }

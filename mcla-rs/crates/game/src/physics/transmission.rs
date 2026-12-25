@@ -1,4 +1,79 @@
-//! Original transmission preparation, pedal modulation and automatic shifts.
+//! Original transmission preparation, pedal modulation, automatic shifts, and optional
+//! manual transmission helpers (DECISIONS.md D63).
+
+/// Selected transmission mode (D63). `Automatic` is the 1:1 original default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TransmissionMode {
+    #[default]
+    Automatic,
+    Manual,
+}
+
+/// Edge-triggered shift requests for one simulation step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ShiftInput {
+    pub up: bool,
+    pub down: bool,
+}
+
+impl ShiftInput {
+    /// Converts edge presses to `CarInput::shift` (+1 up, -1 down, 0 none or both).
+    pub fn to_shift(self) -> i8 {
+        match (self.up, self.down) {
+            (true, false) => 1,
+            (false, true) => -1,
+            _ => 0,
+        }
+    }
+}
+
+/// Forward speed (m/s) below which downshifting from 1st enters Reverse in Manual mode.
+pub const MANUAL_REVERSE_MAX_SPEED: f32 = 2.0;
+
+/// Next gear for an edge shift in Manual mode (port numbering: -1 reverse, 0 neutral, 1..=max_gear).
+/// - Reverse (-1): upshift -> 1st (1); downshift stays in -1.
+/// - 1st (1): downshift -> Reverse (-1) only when `fwd_speed < MANUAL_REVERSE_MAX_SPEED`.
+/// - Forward (1..=max_gear): upshift clamped to `max_gear`, downshift clamped to 1 above threshold.
+/// - Neutral (0): upshift -> 1st (1); downshift -> Reverse (-1) when slow.
+pub fn manual_shift(gear: i32, shift: i8, max_gear: i32, fwd_speed: f32) -> i32 {
+    let max_gear = max_gear.max(1);
+    match shift.signum() {
+        1 => {
+            if gear <= 0 {
+                1
+            } else if gear < max_gear {
+                gear + 1
+            } else {
+                max_gear
+            }
+        }
+        -1 => {
+            if gear < 0 {
+                gear
+            } else if gear <= 1 {
+                if fwd_speed < MANUAL_REVERSE_MAX_SPEED { -1 } else { gear }
+            } else {
+                gear - 1
+            }
+        }
+        _ => gear,
+    }
+}
+
+/// Hysteretic redline fuel-cut state for Manual mode in gear on the ground:
+/// cuts throttle at 99% of `max_speed` and restores below 95% without auto-upshifting.
+pub fn manual_redline_cut(on: bool, engine_w: f32, max_speed: f32) -> bool {
+    if max_speed <= 0.0 {
+        return false;
+    }
+    if engine_w >= max_speed * 0.99 {
+        true
+    } else if engine_w < max_speed * 0.95 {
+        false
+    } else {
+        on
+    }
+}
 
 pub(super) const RPM_FROM_SPEED: f32 = 9.549_296; // 0x8207D394
 
@@ -30,7 +105,7 @@ fn approach(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
     else { current }
 }
 
-/// Complete prepared sub_82561AC8, including sub_82560E08 and gear-setting flags.
+/// Complete prepared F-41476, including F-24585 and gear-setting flags.
 pub(super) fn update_prepared(mut state: AutomaticState, frame: AutomaticFrame<'_>) -> AutomaticState {
     let tr = &frame.tune.s;
     if state.inhibited { state.elapsed = 0.0; }
@@ -80,7 +155,7 @@ pub(super) fn update_prepared(mut state: AutomaticState, frame: AutomaticFrame<'
     state
 }
 
-/// sub_82560CE0: authored MPH -> wheel RPM, averaging attached wheel radii.
+/// F-24970: authored MPH -> wheel RPM, averaging attached wheel radii.
 pub(super) fn ratio_for_speed(max_engine_speed: f32, mph: f32, radii: &[f32]) -> f32 {
     let mut wheel_rpm = (26.822_4 * mph) * 0.159_154_94;
     if !radii.is_empty() {
@@ -191,5 +266,72 @@ mod automatic_tests {
         }
         assert_eq!(count, 2032);
         assert!(mismatches.is_empty(), "{} mismatches; first {:?}", mismatches.len(), &mismatches[..mismatches.len().min(3)]);
+    }
+}
+
+#[cfg(test)]
+mod manual_tests {
+    use super::*;
+
+    #[test]
+    fn shift_input_to_shift_handles_edges_and_conflicts() {
+        assert_eq!(ShiftInput { up: false, down: false }.to_shift(), 0);
+        assert_eq!(ShiftInput { up: true, down: false }.to_shift(), 1);
+        assert_eq!(ShiftInput { up: false, down: true }.to_shift(), -1);
+        assert_eq!(ShiftInput { up: true, down: true }.to_shift(), 0);
+    }
+
+    #[test]
+    fn manual_shift_clamps_and_gates_reverse() {
+        let max_g = 6;
+        // Forward progression and upper clamp
+        assert_eq!(manual_shift(1, 1, max_g, 15.0), 2);
+        assert_eq!(manual_shift(5, 1, max_g, 60.0), 6);
+        assert_eq!(manual_shift(6, 1, max_g, 70.0), 6);
+        // No shift preserves current gear
+        assert_eq!(manual_shift(4, 0, max_g, 35.0), 4);
+        assert_eq!(manual_shift(-1, 0, max_g, -5.0), -1);
+        // Downshift forward -> 1st; moving too fast blocks entering R
+        assert_eq!(manual_shift(3, -1, max_g, 25.0), 2);
+        assert_eq!(manual_shift(1, -1, max_g, MANUAL_REVERSE_MAX_SPEED), 1);
+        assert_eq!(manual_shift(1, -1, max_g, 12.0), 1);
+        // Stopped/slow in 1st enters R; R stays clamped on downshift and upshifts to 1st
+        assert_eq!(manual_shift(1, -1, max_g, 1.99), -1);
+        assert_eq!(manual_shift(1, -1, max_g, 0.0), -1);
+        assert_eq!(manual_shift(-1, -1, max_g, -3.0), -1);
+        assert_eq!(manual_shift(-1, 1, max_g, -3.0), 1);
+        assert_eq!(manual_shift(-1, 1, max_g, 0.0), 1);
+        // Neutral transitions cleanly
+        assert_eq!(manual_shift(0, 1, max_g, 0.0), 1);
+        assert_eq!(manual_shift(0, -1, max_g, 0.0), -1);
+        assert_eq!(manual_shift(0, -1, max_g, 5.0), 0);
+    }
+
+    #[test]
+    fn manual_redline_cut_has_hysteresis() {
+        let max_w = 800.0;
+        assert!(!manual_redline_cut(false, 760.0, max_w));
+        assert!(!manual_redline_cut(false, 791.0, max_w));
+        assert!(manual_redline_cut(false, 792.0, max_w));
+        assert!(manual_redline_cut(true, 760.0, max_w));
+        assert!(!manual_redline_cut(true, 759.9, max_w));
+        assert!(!manual_redline_cut(true, 100.0, 0.0));
+    }
+
+    #[test]
+    fn automatic_mode_ignores_manual_shift_and_holds_default() {
+        assert_eq!(TransmissionMode::default(), TransmissionMode::Automatic);
+        let mut tune = mcla_formats::rage::simtune::TransTune::default();
+        tune.gears = 8;
+        tune.max_downshifts = 2;
+        tune.s.gear_change_delay = 0.5;
+        tune.s.shift_modulator_approach = 1.0;
+        tune.s.shift_modulator_decay = 1.0;
+        let points = [[0.0; 4], [7000.0, 4500.0, 0.0, 0.0], [7000.0, 4500.0, 4000.0, 2200.0], [7000.0, 4500.0, 4000.0, 2200.0], [7000.0, 4500.0, 4000.0, 2200.0], [7000.0, 4500.0, 4000.0, 2200.0], [7800.0, 7800.0, 4000.0, 2200.0]];
+        let state = AutomaticState { mode: 0, gear: 1, direction: 0, inhibited: false, held: false, elapsed: 2.0, modulation: [1.0; 2] };
+        let out = update_prepared(state, AutomaticFrame { tune: &tune, points: &points, engine_speed: 800.0, pedal: 1.0, contacts: &[(true, 0.0)], dt: 1.0 / 60.0 });
+        assert_eq!(out.gear, 1, "manual mode (mode=0) must never auto-upshift");
+        let auto_out = update_prepared(AutomaticState { mode: 1, ..state }, AutomaticFrame { tune: &tune, points: &points, engine_speed: 800.0, pedal: 1.0, contacts: &[(true, 0.0)], dt: 1.0 / 60.0 });
+        assert_eq!(auto_out.gear, 2, "automatic mode (mode=1) auto-upshifts normally");
     }
 }
