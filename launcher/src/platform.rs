@@ -66,3 +66,13 @@ pub fn reveal_file(path: &Path) -> Result<(), String> {
         }
     }
 }
+
+/// Shows a native modal error dialog (works without WebView2: uses `MessageBoxW` via `rfd` on Windows/Wine).
+pub fn show_error_dialog(title: &str, message: &str) {
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(title)
+        .set_description(message)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
