@@ -1792,10 +1792,7 @@ impl Player {
     }
 }
 
-/// Width in pixels of `s` in the movie font named `font` at `size` pixels
-/// (`FSCommand:MeasureString`): the glyph advances (em 1024) scaled by the size.
-/// An unknown font name falls back to the movie's first font.
-pub fn measure_string(movie: &Movie, font: &str, s: &str, size: f32) -> f32 {
+fn find_font<'a>(movie: &'a Movie, font: &str) -> Option<&'a mcla_formats::rage::swf::Font> {
     let mut first = None;
     for c in movie.chars.iter().flatten() {
         if let Character::Font(f) = c {
@@ -1803,12 +1800,18 @@ pub fn measure_string(movie: &Movie, font: &str, s: &str, size: f32) -> f32 {
                 first = Some(f);
             }
             if f.name.eq_ignore_ascii_case(font) {
-                first = Some(f);
-                break;
+                return Some(f);
             }
         }
     }
-    let Some(f) = first else { return 0.0 };
+    first
+}
+
+/// Width in pixels of `s` in the movie font named `font` at `size` pixels
+/// (`FSCommand:MeasureString`): the glyph advances (em 1024) scaled by the size.
+/// An unknown font name falls back to the movie's first font.
+pub fn measure_string(movie: &Movie, font: &str, s: &str, size: f32) -> f32 {
+    let Some(f) = find_font(movie, font) else { return 0.0 };
     // (the line measure F-53874 with no width limit, as F-30069 calls it: leading spaces and CRs skipped, the line
     // ends at a CR; each character's glyph as the original finds it, a missing one glyph 0)
     let em: f32 = s.trim_start_matches([' ', '\r']).split('\r').next().unwrap_or("").chars().map(|ch| f.text_advance(f.text_glyph(ch))).sum();
@@ -1840,7 +1843,8 @@ pub fn common_fscommand(p: &mut Player, cmd: &str, arg: &str) -> bool {
             let size = p.get_global("fs_measure_size").map_or(20.0, |v| v.to_f32());
             let font = p.get_global("fs_measure_font").map(|v| v.to_string().to_string()).unwrap_or_default();
             let width = p.get_global("fs_measure_slotWidth").map_or(400.0, |v| v.to_f32()).max(1.0);
-            let space = measure_string(&p.movie, &font, " ", size);
+            // Measure the space glyph directly: `measure_string` trims leading spaces (F-30069), which would return 0.0.
+            let space = find_font(&p.movie, &font).map_or(0.0, |f| f.text_advance(f.text_glyph(' ')) / 1024.0 * size);
             let mut lines = 0;
             for para in s.split(|c: char| c == char::from(13) || c == char::from(10)) {
                 lines += 1;
@@ -1955,6 +1959,47 @@ mod tests {
     #[test]
     fn measure_string_without_fonts_is_zero() {
         assert_eq!(measure_string(&empty_movie(), "Dev Gothic", "ABC", 20.0), 0.0);
+    }
+
+    #[test]
+    fn measure_slot_height_counts_space_width() {
+        use mcla_formats::rage::swf::Font;
+        let mut ascii = [0u8; 128];
+        ascii[b' ' as usize] = 0;
+        ascii[b'A' as usize] = 1;
+        let font = Font {
+            name: "Dev Gothic".to_string(),
+            ascii,
+            codes: vec![b' ' as u16, b'A' as u16],
+            advances: vec![512.0, 512.0],
+            ascent: 800,
+            descent: 200,
+            leading: 0,
+            pages: Vec::new(),
+        };
+        let movie = Arc::new(Movie {
+            stage: [0.0, 1280.0, 0.0, 720.0],
+            fps: 30,
+            root: Sprite { frames: Vec::new() },
+            chars: vec![Some(Character::Font(font))],
+            exports: Vec::new(),
+        });
+        // `measure_string` trims leading spaces (F-30069), so a space-only query is 0.0.
+        assert_eq!(measure_string(&movie, "Dev Gothic", " ", 20.0), 0.0);
+        assert_eq!(measure_string(&movie, "Dev Gothic", "A", 20.0), 10.0);
+        // With "AA AA" at size 20 (space = 10, each word = 20), slot width 45 fits "AAAA" (40)
+        // only if space were ignored, but wraps to 2 lines once space (20 + 10 + 20 = 50 > 45) counts.
+        let mut p = Player::new(movie);
+        p.set_global("fs_measure_string", Value::str("AA AA"));
+        p.set_global("fs_measure_font", Value::str("Dev Gothic"));
+        p.set_global("fs_measure_size", Value::Float(20.0));
+        p.set_global("fs_measure_slotWidth", Value::Float(45.0));
+        assert!(common_fscommand(&mut p, "MeasureSlotHeight", ""));
+        assert_eq!(p.get_global("fs_measure_height").map(|v| v.to_i32()), Some(2));
+        // Slot width 50 fits "AA AA" on 1 line.
+        p.set_global("fs_measure_slotWidth", Value::Float(50.0));
+        assert!(common_fscommand(&mut p, "MeasureSlotHeight", ""));
+        assert_eq!(p.get_global("fs_measure_height").map(|v| v.to_i32()), Some(1));
     }
 }
 
