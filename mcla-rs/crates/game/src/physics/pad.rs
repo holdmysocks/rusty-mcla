@@ -422,6 +422,20 @@ pub fn pedals(held: Pedals, t: &InputTune, i: &PedalIn) -> Pedals {
     Pedals { state, throttle: shaped(throttle, t.throttle_input_exp), brake: shaped(brake, t.brake_input_exp), way }
 }
 
+/// Manual-mode pedals (D63): bypasses the auto-reverse state machine (F-50919) so holding
+/// brake at standstill never flips into reverse. `rt` (gas) always drives the selected gear
+/// (forward or reverse) and `lt` (brake) always brakes; `way` follows `gear`.
+pub fn manual_pedals(rt: f32, lt: f32, gear: i32, t: &InputTune) -> Pedals {
+    let rt = dead_zone(rt, TRIGGER_ZONE);
+    let lt = dead_zone(lt, TRIGGER_ZONE);
+    let shaped = |v: f32, exp: f32| {
+        let p = (v as f64).powf(exp as f64) as f32;
+        if p >= 0.0 { p.min(1.0) } else { 0.0 }
+    };
+    let (state, way) = if gear < 0 { (2, -1) } else { (1, 1) };
+    Pedals { state, throttle: shaped(rt, t.throttle_input_exp), brake: shaped(lt, t.brake_input_exp), way }
+}
+
 /// The frame's state of the player's pad in the physics crate: the pedals, the steering value P
 /// that the next update is handed, the rider's smoothed stick (input +32, 5 a second) and which
 /// of the two ticks of a frame this is.
@@ -719,5 +733,23 @@ mod cruise_offline {
             quiet += held.quiet as usize;
         }
         assert_eq!((n, on, quiet), (6000, 306, 117));
+    }
+
+    #[test]
+    fn manual_pedals_never_auto_reverse() {
+        let t = InputTune { throttle_input_exp: 1.0, brake_input_exp: 1.0, auto_reverse_input: 0.2, auto_reverse_speed: 2.0, ..Default::default() };
+        // Holding brake in 1st keeps way = 1 (never flips to reverse).
+        let p = manual_pedals(0.0, 1.0, 1, &t);
+        assert_eq!((p.way, p.state, p.throttle, p.brake), (1, 1, 0.0, 1.0));
+        // Gas in 1st drives forward.
+        let p = manual_pedals(1.0, 0.0, 1, &t);
+        assert_eq!((p.way, p.state, p.throttle, p.brake), (1, 1, 1.0, 0.0));
+        // In Reverse, gas (rt) drives and brake (lt) brakes.
+        let p = manual_pedals(0.8, 0.0, -1, &t);
+        assert_eq!((p.way, p.state, p.brake), (-1, 2, 0.0));
+        assert!(p.throttle > 0.7);
+        let p = manual_pedals(0.0, 0.9, -1, &t);
+        assert_eq!((p.way, p.state, p.throttle), (-1, 2, 0.0));
+        assert!(p.brake > 0.8);
     }
 }

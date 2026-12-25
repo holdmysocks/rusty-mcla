@@ -106,6 +106,10 @@ impl KeyBinds {
         self.keys.iter().position(|a| a.contains(&Some(k)))
     }
 
+    pub fn bound(&self, act: usize) -> bool {
+        self.model().bound(act)
+    }
+
     /// A key for an action's first (`slot` 0) or alternate place. False = refused (a
     /// reserved key or one without a name), nothing changed. Whatever else had the key
     /// loses it.
@@ -172,7 +176,13 @@ impl KbdUi {
     /// A shift key was pressed: one the other way within 0.4 s of the last is passed over,
     /// as the pad's is (sub_822A2988 at 0x822A352C).
     pub fn shift_press(&mut self, way: i8) {
-        if !self.binds.manual() {
+        self.shift_press_with(way, false);
+    }
+
+    /// Like [`KbdUi::shift_press`], also accepting shifts when `force_manual` is true
+    /// (`game.transmission = "manual"`, D63) even before custom `SHIFT_UP`/`SHIFT_DOWN` binds exist.
+    pub fn shift_press_with(&mut self, way: i8, force_manual: bool) {
+        if !(force_manual || self.binds.manual()) {
             return;
         }
         if !self.shift_last.map_or(false, |(w, t)| w != way && t.elapsed().as_secs_f32() < 0.4) {
@@ -183,8 +193,15 @@ impl KbdUi {
 
     /// The keyboard's part of "manual" and "shift" of a frame's driving input: (manual, shift).
     pub fn take_shift(&mut self) -> (bool, i8) {
+        self.take_shift_with(false)
+    }
+
+    /// Like [`KbdUi::take_shift`], keeping `manual = true` and returning queued shifts when
+    /// `force_manual` is true (`game.transmission = "manual"`, D63).
+    pub fn take_shift_with(&mut self, force_manual: bool) -> (bool, i8) {
         let s = std::mem::take(&mut self.shift);
-        (self.binds.manual(), if self.binds.manual() { s } else { 0 })
+        let manual = force_manual || self.binds.manual();
+        (manual, if manual { s } else { 0 })
     }
 }
 
@@ -316,6 +333,14 @@ mod tests {
         ui.shift_last = Some((1, std::time::Instant::now() - std::time::Duration::from_millis(500)));
         ui.shift_press(-1);
         assert_eq!(ui.take_shift(), (true, -1));
+        // (force_manual from game.transmission = "manual", D63: works with default unbound shift keys)
+        let mut fm = KbdUi::default();
+        fm.shift_press_with(1, false);
+        assert_eq!(fm.take_shift_with(false), (false, 0));
+        fm.shift_press_with(1, true);
+        assert_eq!(fm.take_shift_with(true), (true, 1));
+        fm.shift_press_with(-1, true);
+        assert_eq!(fm.take_shift_with(true), (true, 0));
     }
 
     #[test]

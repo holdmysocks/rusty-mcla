@@ -39,6 +39,8 @@ pub struct DisplayView {
     player_name_letters: &'static str,
     /// `game.low_memory` (the game reads it at start: fewer idle sound clips kept)
     low_memory: bool,
+    /// `game.transmission`: automatic | manual (D63)
+    transmission: &'static str,
     window_mode: &'static str,
     resolution: String,
     /// the resolutions offered: common sizes up to the chosen monitor's, its own, and the one in the file
@@ -155,6 +157,7 @@ pub fn view(window: &WebviewWindow) -> DisplayView {
         player_name: l.settings.game.player_name.clone(),
         player_name_letters: mcla_config::PLAYER_NAME_LETTERS,
         low_memory: l.settings.game.low_memory,
+        transmission: l.settings.game.transmission.word(),
         window_mode: d.window_mode.word(),
         resolution: d.resolution.text(),
         resolutions: res.into_iter().map(|(w, h)| format!("{w}x{h}")).collect(),
@@ -179,7 +182,7 @@ pub fn view(window: &WebviewWindow) -> DisplayView {
 }
 
 /// The rows `set` writes (besides the monitor's own command).
-const LIVE_KEYS: [&str; 19] = ["game.intro", "game.language", "game.player_name", "game.low_memory", "display.window_mode", "display.resolution", "display.vsync", "display.fps_cap", "display.fps_monitor", "display.aa", "display.bloom", "display.dof", "display.motion_blur", "display.texture_filtering", "display.backend", "display.render_scale", "game.shadow_resolution", "game.draw_distance", "game.detail_level"];
+const LIVE_KEYS: [&str; 20] = ["game.intro", "game.language", "game.player_name", "game.low_memory", "game.transmission", "display.window_mode", "display.resolution", "display.vsync", "display.fps_cap", "display.fps_monitor", "display.aa", "display.bloom", "display.dof", "display.motion_blur", "display.texture_filtering", "display.backend", "display.render_scale", "game.shadow_resolution", "game.draw_distance", "game.detail_level"];
 /// Window sizes offered beside the monitor's own (those that fit on it).
 const COMMON_RESOLUTIONS: [(u32, u32); 9] = [(1280, 720), (1366, 768), (1600, 900), (1920, 1080), (2560, 1080), (2560, 1440), (3440, 1440), (3840, 1600), (3840, 2160)];
 /// The caps the game's DISPLAY page steps through (crates/game/src/hooks.rs `FPS_CAPS`).
@@ -197,6 +200,7 @@ fn checked(key: &str, value: &serde_json::Value) -> Result<mcla_config::toml::Va
         "display.window_mode" => Value::String(mcla_config::WindowMode::parse(&text()?).ok_or("bad_value")?.word().into()),
         "display.resolution" => Value::String(mcla_config::Resolution::parse(&text()?).ok_or("bad_value")?.text()),
         "display.vsync" | "game.low_memory" => Value::Boolean(value.as_bool().ok_or("bad_value")?),
+        "game.transmission" => Value::String(mcla_config::Transmission::parse(&text()?).ok_or("bad_value")?.word().into()),
         "display.fps_monitor" => Value::String(mcla_config::FpsMonitor::parse(&text()?).ok_or("bad_value")?.word().into()),
         "display.aa" => Value::String(mcla_config::Aa::parse_any(&text()?).ok_or("bad_value")?.word().into()),
         "display.bloom" | "display.dof" | "display.motion_blur" => Value::Boolean(value.as_bool().ok_or("bad_value")?),
@@ -364,5 +368,25 @@ mod tests {
         assert_eq!(v("\u{a1}Se\u{f1}or \u{d1}and\u{fa}!"), s("\u{a1}Se\u{f1}or \u{d1}and\u{fa}"));
         assert_eq!(v("\u{c7}a\u{11f}"), s("\u{c7}a"));
         assert_eq!(v("\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}").map(|x| x.as_str().map(|y| y.chars().count())), Ok(Some(15)));
+    }
+
+    #[test]
+    fn the_transmission_row_takes_automatic_and_manual_and_persists() {
+        for w in ["automatic", "manual"] {
+            assert_eq!(checked("game.transmission", &json!(w)), Ok(mcla_config::toml::Value::String(w.into())));
+        }
+        assert_eq!(checked("game.transmission", &json!("semi")), Err("bad_value".to_string()));
+        assert_eq!(checked("game.transmission", &json!(1)), Err("bad_value".to_string()));
+        assert!(LIVE_KEYS.contains(&"game.transmission"));
+        assert!(mcla_config::schema().iter().any(|k| k.key == "game.transmission" && k.implemented));
+        assert_eq!(mcla_config::Settings::default().game.transmission.word(), "automatic");
+
+        let dir = std::env::temp_dir().join(format!("mcla-launcher-transmission-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_file(&path);
+        mcla_config::set_key(&path, "game", "transmission", checked("game.transmission", &json!("manual")).unwrap()).unwrap();
+        assert_eq!(mcla_config::Settings::load(&path).settings.game.transmission.word(), "manual");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

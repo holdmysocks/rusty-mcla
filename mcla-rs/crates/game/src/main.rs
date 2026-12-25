@@ -2799,6 +2799,27 @@ impl App {
                             }
                         }
                     }
+                    // (D63 fallback shift keys when game.transmission = "manual" and SHIFT_UP/SHIFT_DOWN are unbound)
+                    KeyCode::ShiftRight
+                        if self.drive
+                            && !self.game.in_menu()
+                            && !self.game.show_map
+                            && crate::hooks::transmission() == mcla_config::Transmission::Manual
+                            && !self.game.opt_x.ctrl.kbd.binds.bound(crate::keybinds::SHIFT_UP)
+                            && self.game.opt_x.ctrl.kbd.binds.action_of(code).is_none() =>
+                    {
+                        self.game.opt_x.ctrl.kbd.shift_press_with(1, true);
+                    }
+                    KeyCode::ControlRight
+                        if self.drive
+                            && !self.game.in_menu()
+                            && !self.game.show_map
+                            && crate::hooks::transmission() == mcla_config::Transmission::Manual
+                            && !self.game.opt_x.ctrl.kbd.binds.bound(crate::keybinds::SHIFT_DOWN)
+                            && self.game.opt_x.ctrl.kbd.binds.action_of(code).is_none() =>
+                    {
+                        self.game.opt_x.ctrl.kbd.shift_press_with(-1, true);
+                    }
                     // (every other key: the action the keyboard's table has for it)
                     _ => self.key_action(code),
                 }
@@ -2863,9 +2884,9 @@ impl App {
                     c.pose_history.reset();
                 }
             }
-            // (no key by default: manual gears when both have one)
-            kb::SHIFT_UP if driving => self.game.opt_x.ctrl.kbd.shift_press(1),
-            kb::SHIFT_DOWN if driving => self.game.opt_x.ctrl.kbd.shift_press(-1),
+            // (no key by default: manual gears when both have one, or when game.transmission = "manual", D63)
+            kb::SHIFT_UP if driving => self.game.opt_x.ctrl.kbd.shift_press_with(1, crate::hooks::transmission() == mcla_config::Transmission::Manual),
+            kb::SHIFT_DOWN if driving => self.game.opt_x.ctrl.kbd.shift_press_with(-1, crate::hooks::transmission() == mcla_config::Transmission::Manual),
             // (the roof the other way, and the option with it - as the pad's action)
             kb::CONVERTIBLE_UP_DN if driving => {
                 crate::mc4::option_step(&mut self.game.mc4, &mut self.game.opt_x, 50, true, self.game.fresh_game);
@@ -3547,10 +3568,11 @@ impl App {
         if self.drive && !menu_open {
             player_input = self.keyboard_input();
             self.gamepad_input(&mut player_input);
-            // (the keyboard's manual gears, `keybinds`: both shift keys bound - beside the pad's
-            // rule, which stands as it is)
-            let (kbd_manual, kbd_shift) = self.game.opt_x.ctrl.kbd.take_shift();
-            if kbd_manual {
+            // (the keyboard's manual gears, `keybinds`: both shift keys bound, or game.transmission = "manual" (D63)
+            // - beside the pad's rule, which stands as it is)
+            let force_manual = crate::hooks::transmission() == mcla_config::Transmission::Manual;
+            let (kbd_manual, kbd_shift) = self.game.opt_x.ctrl.kbd.take_shift_with(force_manual);
+            if force_manual || kbd_manual {
                 player_input.manual = true;
                 if kbd_shift != 0 {
                     player_input.shift = kbd_shift;

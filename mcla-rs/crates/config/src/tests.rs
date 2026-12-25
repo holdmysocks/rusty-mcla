@@ -556,3 +556,19 @@ player_name = \"Jürgen Çağ éè\"
     assert_eq!(Settings::load(&p).settings.game.player_name, "Jürgen Ça éè");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn transmission_setting_parses_defaults_and_rejects_bad_values() {
+    assert_eq!(Settings::default().game.transmission, Transmission::Automatic);
+    assert_eq!(Transmission::parse("automatic"), Some(Transmission::Automatic));
+    assert_eq!(Transmission::parse("MANUAL"), Some(Transmission::Manual));
+    assert_eq!(Transmission::parse("sequential"), None);
+    let t: Table = "[game]\ntransmission = \"manual\"\n".parse().unwrap();
+    let (s, warn) = Settings::from_table(&t);
+    assert!(warn.is_empty(), "{warn:?}");
+    assert_eq!(s.game.transmission, Transmission::Manual);
+    let bad: Table = "[game]\ntransmission = \"cvt\"\n".parse().unwrap();
+    let (s, warn) = Settings::from_table(&bad);
+    assert_eq!(s.game.transmission, Transmission::Automatic);
+    assert_eq!(warn.len(), 1);
+}

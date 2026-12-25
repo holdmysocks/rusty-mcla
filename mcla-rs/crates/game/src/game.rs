@@ -6575,6 +6575,8 @@ impl Game {
                                 items.push((s("option_sensitivity", "STEERING SENS."), format!("{}{}", CHOICE, self.mc4_sens_step()), Go::Page(44)));
                                 // (the port's own, D39: settings.toml game.stick_dead_zone)
                                 items.push(("STICK DEAD ZONE".to_string(), format!("{}{}", CHOICE, crate::hooks::stick_dead_value()), Go::Page(crate::hooks::ROW_STICK_DEAD)));
+                                // (the port's own, D63: settings.toml game.transmission)
+                                items.push(("TRANSMISSION".to_string(), format!("{}{}", CHOICE, crate::hooks::transmission_value()), Go::Page(crate::hooks::ROW_TRANSMISSION)));
                                 // (option_up / option_down: the roof of the convertibles - `mc4`, options.
                                 // Greyed, without a value, while the vehicle is no convertible: `q20_game`, the R8)
                                 let down = self.mc4.as_ref().map_or(false, |m| m.options.convertible_top_down);
@@ -6768,6 +6770,7 @@ impl Game {
                         Some(Go::Page(53)) => self.opts.rear_view = !self.opts.rear_view,
                         Some(Go::Page(54)) => crate::hooks::intro_step(right),
                         Some(Go::Page(crate::hooks::ROW_STICK_DEAD)) => crate::hooks::stick_dead_step(right, false),
+                        Some(Go::Page(crate::hooks::ROW_TRANSMISSION)) => crate::hooks::transmission_step(),
                         Some(Go::Page(p)) if (crate::hooks::ROW_TEX_FILTER..=crate::hooks::ROW_MOTION_BLUR).contains(&p) => self.display_step = Some((p, right)),
                         _ => {}
                     }
@@ -7033,6 +7036,7 @@ impl Game {
                                 53 => self.opts.rear_view = !self.opts.rear_view,
                                 54 => crate::hooks::intro_step(true),
                                 crate::hooks::ROW_STICK_DEAD => crate::hooks::stick_dead_step(true, true),
+                                crate::hooks::ROW_TRANSMISSION => crate::hooks::transmission_step(),
                                 55..=69 => self.display_step = Some((p, true)),
                                 48 | 49 | 50 | 51 => crate::mc4::option_step(&mut self.mc4, &mut self.opt_x, p, true, self.fresh_game),
                                 _ => crate::mc4::sens_set(&mut self.mc4, &mut self.opts.sens, true, true, self.fresh_game),
@@ -7227,6 +7231,7 @@ impl Game {
                             53 => self.opts.rear_view = !self.opts.rear_view,
                             54 => crate::hooks::intro_step(true),
                             crate::hooks::ROW_STICK_DEAD => crate::hooks::stick_dead_step(true, true),
+                            crate::hooks::ROW_TRANSMISSION => crate::hooks::transmission_step(),
                             55..=69 => self.display_step = Some((p, true)),
                             48 | 49 | 50 | 51 => crate::mc4::option_step(&mut self.mc4, &mut self.opt_x, p, true, self.fresh_game),
                             _ => crate::mc4::sens_set(&mut self.mc4, &mut self.opts.sens, true, true, self.fresh_game),

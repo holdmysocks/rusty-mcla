@@ -831,6 +831,7 @@ pub const ROW_DOF: u8 = 68;
 pub const ROW_MOTION_BLUR: u8 = 69;
 /// OPTIONS > GAME > STICK DEAD ZONE (the port's own, DECISIONS.md D39)
 pub const ROW_STICK_DEAD: u8 = 76;
+pub const ROW_TRANSMISSION: u8 = 77;
 /// The render scales the DISPLAY row steps through (1.0 = native, the original's).
 const RENDER_SCALES: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
 /// The frame-rate caps the page steps through (0 = none); a cap from the file that is not here is put in its place.
@@ -1021,6 +1022,31 @@ pub fn stick_dead_step(fwd: bool, round: bool) {
     set_game_live(g);
     crate::pads::set_stick_dead_zone(next);
     write_game_key("stick_dead_zone", mcla_config::toml::Value::Integer(next as i64));
+}
+
+/// Optional manual transmission (`game.transmission`, D63; default automatic = original).
+pub fn transmission() -> mcla_config::Transmission {
+    game_live().transmission
+}
+
+/// The TRANSMISSION row's text on OPTIONS > GAME OPTIONS.
+pub fn transmission_value() -> &'static str {
+    match transmission() {
+        mcla_config::Transmission::Automatic => "AUTOMATIC",
+        mcla_config::Transmission::Manual => "MANUAL",
+    }
+}
+
+/// Toggles `game.transmission` live and writes it back to `settings.toml`.
+pub fn transmission_step() {
+    let mut g = game_live();
+    g.transmission = match g.transmission {
+        mcla_config::Transmission::Automatic => mcla_config::Transmission::Manual,
+        mcla_config::Transmission::Manual => mcla_config::Transmission::Automatic,
+    };
+    let word = g.transmission.word();
+    set_game_live(g);
+    write_game_key("transmission", mcla_config::toml::Value::String(word.into()));
 }
 
 /// Traffic cars at LOD 0 wherever the original draws them (the old HIGH-DETAIL TRAFFIC; folded into DETAIL LEVEL 3X).
