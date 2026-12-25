@@ -2280,15 +2280,25 @@ impl World {
         self.sets.remove(&DRESS_ID);
     }
 
+    /// True when the single cutscene set-dressing slot (`DRESS_ID`, mcCinePropMgr) currently holds a set.
+    pub fn dressing_loaded(&self) -> bool {
+        self.sets.contains_key(&DRESS_ID)
+    }
+
     /// A garage room into the prop manager's slot: `<x>_garage_enter_cine` (and REDLIGHT_GH_01_GARAGE_ON_ENTER,
     /// GARAGE_BEACHES_PAYBACK_ON_ENTER) `LoadSetDressing('<room>_set_items', 0)` before its scene. The slot takes it only
     /// while it is empty (F-19063); true when the room is (now) the slot's.
     pub fn load_room(&mut self, k: usize) -> bool {
-        if self.room == Some(k) || std::env::var_os("MCLA_ROOMS_OLD").is_some() {
+        if std::env::var_os("MCLA_ROOMS_OLD").is_some() {
             return true;
         }
-        if self.room.is_some() || self.sets.contains_key(&DRESS_ID) {
-            return false;
+        match room_load_decision(self.room, self.dressing_loaded(), k) {
+            Ok(false) => return true,
+            Ok(true) => {}
+            Err(why) => {
+                log::warn!("garage room {k} refused: slot held by {why} (room {:?}, dressing {})", self.room, self.dressing_loaded());
+                return false;
+            }
         }
         self.room = Some(k);
         if let Some(gs) = self.rooms_held.remove(&(SET_ID + k)) {
@@ -2921,6 +2931,36 @@ mod sector_record_tests {
             }
         }
         eprintln!("{batches} batch boxes meet their record box; {inside} wholly inside, the most past it {worst} m");
+    }
+}
+
+/// Pure slot decision for `World::load_room` (mcCinePropMgr single slot, F-19063):
+/// `Ok(false)` when `target` is already loaded, `Ok(true)` when empty and ready to load,
+/// `Err(holder)` when another room or set dressing occupies the slot.
+pub(crate) fn room_load_decision(cur_room: Option<usize>, dressing_loaded: bool, target: usize) -> Result<bool, &'static str> {
+    if cur_room == Some(target) {
+        return Ok(false);
+    }
+    if cur_room.is_some() {
+        return Err("another garage room");
+    }
+    if dressing_loaded {
+        return Err("set dressing");
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod room_slot_tests {
+    use super::room_load_decision;
+
+    #[test]
+    fn room_slot_follows_single_holder_rule() {
+        assert_eq!(room_load_decision(None, false, 1), Ok(true));
+        assert_eq!(room_load_decision(Some(1), false, 1), Ok(false));
+        assert_eq!(room_load_decision(Some(0), false, 1), Err("another garage room"));
+        assert_eq!(room_load_decision(None, true, 1), Err("set dressing"));
+        assert_eq!(room_load_decision(Some(1), true, 1), Ok(false));
     }
 }
 

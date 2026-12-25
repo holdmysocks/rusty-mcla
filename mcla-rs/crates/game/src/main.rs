@@ -777,6 +777,8 @@ struct App {
     scene_set_unload: bool,
     /// the garage's `_ext` scene plays: its exit script unloads the room when it is over (`World::drop_room`)
     room_exit: bool,
+    /// the garage chosen by `garage_in` (`gi.garage`, or the story scene's room) until the car is placed in it
+    garage_target: Option<usize>,
     /// the hangout whose core loaded its set-up's set dressing (+1284, flag 0) at the pull-in: `layout::HANGOUT_ITEMS`' index
     hang_set: Option<usize>,
     /// a scene's own fade down and up (`cine::SCENE_FADES`)
@@ -1784,6 +1786,7 @@ impl App {
             scene_set: None,
             scene_set_unload: false,
             room_exit: false,
+            garage_target: None,
             hang_set: None,
             f02c_mask: Default::default(),
             scene_fade: Default::default(),
@@ -7048,8 +7051,9 @@ log::info!("stuck2: car {} {} grounded {} up.y {:.2} speed {:.2} rpm {:.0} veh {
                                 Some("CUT_STORY_PAYBACK_INTRO") => Some(1),
                                 Some(_) => None,
                             };
+                            self.garage_target = room.or(story.map(|_| gi.garage));
                             if let Some(k) = room {
-                                world.load_room(k);
+                                ensure_room_loaded(&mut world, &mut self.room_exit, &mut self.scene_set, &mut self.hang_set, &mut self.scene_set_unload, self.cine.playing.is_some(), k, "garage entry");
                             }
                             if let Some(i) = story {
                                 self.cuts.queue(i);
@@ -7449,7 +7453,7 @@ log::info!("stuck2: car {} {} grounded {} up.y {:.2} speed {:.2} rpm {:.0} veh {
             // ---- garage: the car stands inside the nearest garage interior ----
             if self.game.mode == Mode::Garage && self.garage_return.is_none() && self.drive {
                 if let Some((ppos, pfwd)) = self.vehicles.player().map(|c| (c.state.pos, c.state.forward())) {
-                    let near = world.set_bounds.iter().map(|(k, b)| (*k, *b)).min_by(|a, b| ((a.1 .0 + a.1 .1) * 0.5).distance_squared(ppos).partial_cmp(&((b.1 .0 + b.1 .1) * 0.5).distance_squared(ppos)).unwrap());
+                    let near = garage_set_choice(self.garage_target, &world.set_bounds, ppos);
                     if let Some((k, (mn, mx))) = near {
                         // (a set that is still loading may yield nothing yet: only keep hits)
                         let spot = match self.garage_spots.get(&k) {
@@ -7495,6 +7499,7 @@ log::info!("stuck2: car {} {} grounded {} up.y {:.2} speed {:.2} rpm {:.0} veh {
                                 }
                             }
                             self.garage_return = Some((ppos, (-pfwd.x).atan2(-pfwd.z)));
+                            self.garage_target = None;
                             // (the garage's camera starts on its view of the car where it now stands, not with a glide
                             // from where the car was outside - the original places the car before the garage shows)
                             self.garage_tr = None;
@@ -7528,6 +7533,7 @@ log::info!("stuck2: car {} {} grounded {} up.y {:.2} speed {:.2} rpm {:.0} veh {
                 }
             } else if !matches!(self.game.mode, Mode::Garage) {
                 if let Some((p, yaw)) = self.garage_return.take() {
+                    self.garage_target = None;
                     // the game's scene of driving out of this garage, if we are in one of them
                     let here = self.vehicles.player().map(|c| c.state.pos).unwrap_or(p);
                     let out = ["cut_la_hw_oh_garage_01x_ext", "cut_la_be_smb_garage_01x_ext", "sc_cut_garage_01_ext"]
@@ -15863,11 +15869,12 @@ log::info!("stuck2: car {} {} grounded {} up.y {:.2} speed {:.2} rpm {:.0} veh {
                 self.game.selected_car = self.game.current_car;
                 self.game.mode = Mode::Garage;
                 // (the port's own ways into the garage - the pause menu's RETURN TO GARAGE, the main menu - pass no enter
-                // script: the nearest garage's room is put in the slot here; after an entry it is there already)
-                if world.room.is_none() {
-                    let p = self.vehicles.player().map_or(Vec3::ZERO, |c| c.state.pos);
-                    world.load_room(garagein::nearest(p));
-                }
+                // script: the chosen or nearest garage's room is put in the slot here; clear any stale exit flag or
+                // hangout/non-playing set dressing holding the single mcCinePropMgr slot, F-19063 / F-50072 / F-54343)
+                self.room_exit = false;
+                let p = self.vehicles.player().map_or(Vec3::ZERO, |c| c.state.pos);
+                let target = self.garage_target.unwrap_or_else(|| garagein::nearest(p));
+                ensure_room_loaded(world, &mut self.room_exit, &mut self.scene_set, &mut self.hang_set, &mut self.scene_set_unload, self.cine.playing.is_some(), target, "open garage");
                 // (every entry opens at the top menu's first row, `Game::garage_enter_top`)
                 self.game.garage_enter_top();
                 // (back from a test drive: the showroom again, as `garage.WarpToGarage` leaves it)
@@ -19301,6 +19308,79 @@ mod garage_spot_tests {
         }
         assert!(nine > 20 && part > 50 && none > 5, "{} {} {} {}", same, nine, part, none);
         eprintln!("garage_spot: {} cases equal bit for bit ({} with a 9 m spot, {} with a smaller one, {} with none)", same, nine, part, none);
+    }
+}
+
+/// Clear any stale hangout or non-playing set dressing (F-50072 -> F-54343(0)) or mismatched garage room
+/// before loading garage room `k` into the single `mcCinePropMgr` slot (F-19063).
+#[allow(clippy::too_many_arguments)]
+fn ensure_room_loaded(
+    world: &mut World,
+    room_exit: &mut bool,
+    scene_set: &mut Option<(String, bool)>,
+    hang_set: &mut Option<usize>,
+    scene_set_unload: &mut bool,
+    cine_playing: bool,
+    k: usize,
+    reason: &str,
+) -> bool {
+    *room_exit = false;
+    if world.room == Some(k) && std::env::var_os("MCLA_ROOMS_OLD").is_none() {
+        return true;
+    }
+    if world.dressing_loaded() && should_release_dressing_for_garage(hang_set.is_some(), cine_playing) {
+        log::info!("set dressing unloaded before garage room {k} ({reason}, hang_set {:?})", *hang_set);
+        world.drop_dressing();
+        *scene_set = None;
+        *hang_set = None;
+        *scene_set_unload = false;
+    }
+    if world.room.is_some_and(|r| r != k) {
+        log::info!("dropping mismatched garage room {:?} before loading {k} ({reason})", world.room);
+        world.drop_room();
+    }
+    world.load_room(k)
+}
+
+/// Prefer the explicit garage target's `set_bounds` when entering via `garage_in` (so `GO TO GARAGE` cannot place
+/// the car in the wrong garage near the player's old street position), falling back to the nearest loaded set.
+fn garage_set_choice(target: Option<usize>, bounds: &hashbrown::HashMap<usize, (Vec3, Vec3)>, ppos: Vec3) -> Option<(usize, (Vec3, Vec3))> {
+    target
+        .and_then(|t| bounds.get(&(world::SET_ID + t)).map(|b| (world::SET_ID + t, *b)))
+        .or_else(|| bounds.iter().map(|(k, b)| (*k, *b)).min_by(|a, b| ((a.1 .0 + a.1 .1) * 0.5).distance_squared(ppos).partial_cmp(&((b.1 .0 + b.1 .1) * 0.5).distance_squared(ppos)).unwrap()))
+}
+
+/// Whether to explicitly unload `DRESS_ID` (F-50072 -> F-54343(0)) before loading a garage room into the single
+/// `mcCinePropMgr` slot (F-19063): always drop leftover hangout dressing (the player is leaving for the garage),
+/// and drop any stale non-playing dressing (e.g. an interrupted `FIND_02C_DRESSING`).
+fn should_release_dressing_for_garage(hang_set: bool, cine_playing: bool) -> bool {
+    hang_set || !cine_playing
+}
+
+#[cfg(test)]
+mod garage_room_tests {
+    use super::*;
+
+    #[test]
+    fn garage_set_choice_prefers_explicit_target_over_old_street_pos() {
+        let mut bounds = hashbrown::HashMap::new();
+        bounds.insert(world::SET_ID, (Vec3::new(840.0, 17.0, -838.0), Vec3::new(893.0, 28.0, -781.0)));
+        bounds.insert(world::SET_ID + 1, (Vec3::new(-3112.0, -26.0, 171.0), Vec3::new(-3074.0, -14.0, 199.0)));
+        let near_hw = Vec3::new(700.0, 10.0, -700.0);
+        // With explicit Beaches target, pick Beaches even when closer to Hollywood.
+        assert_eq!(garage_set_choice(Some(1), &bounds, near_hw).map(|x| x.0), Some(world::SET_ID + 1));
+        // Without explicit target, fall back to nearest.
+        assert_eq!(garage_set_choice(None, &bounds, near_hw).map(|x| x.0), Some(world::SET_ID));
+        // Missing explicit target falls back to nearest.
+        assert_eq!(garage_set_choice(Some(2), &bounds, near_hw).map(|x| x.0), Some(world::SET_ID));
+    }
+
+    #[test]
+    fn dressing_release_rule_clears_hangout_and_stale_sets() {
+        assert!(should_release_dressing_for_garage(true, false));
+        assert!(should_release_dressing_for_garage(true, true));
+        assert!(should_release_dressing_for_garage(false, false));
+        assert!(!should_release_dressing_for_garage(false, true));
     }
 }
 
