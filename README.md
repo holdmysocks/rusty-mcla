@@ -12,7 +12,7 @@ An unofficial PC port of *Midnight Club: Los Angeles* (Complete Edition), writte
 It is a new game engine that reads the original game's own data from **your copy of the disc** and runs the game natively on PC
 (Vulkan, DirectX 12 and Metal through wgpu). Nothing of the original game is included in this repository or in its releases.
 
-> **Status: early development.** The game runs from data built from your disc image by the launcher. Early releases (currently 0.25.0) are
+> **Status: early development.** The game runs from data built from your disc image by the launcher. Early releases (currently 0.26.0) are
 > published on the Releases page, but many things still differ from the original and bugs are expected.
 
 ## What you need
