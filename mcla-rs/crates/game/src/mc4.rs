@@ -15898,6 +15898,34 @@ mod tests {
         assert_eq!(none.unwrap().options.control_config_pad, 0);
     }
 
+    /// GH #70: with BRAKE bound to LB / L1 (8, 2) and IN_ZONE bound to R3 (8, 10), pressing or
+    /// holding L1 brakes without setting the IN_ZONE action bit (bit 14 of `PAD_ACTS`); only R3
+    /// fires IN_ZONE. Also checks `control_assign` clears a displaced IN_ZONE on L1.
+    #[test]
+    fn custom_brake_lb_does_not_trigger_in_zone() {
+        let mut m = custom_100();
+        // Start with IN_ZONE on LB (8, 2), then bind BRAKE to LB (8, 2) and IN_ZONE to R3 (8, 10).
+        m[11] = (8, 2);
+        assert!(control_assign(8, 2, 3, &mut m, false));
+        assert_eq!((m[3], m[11]), ((8, 2), (0, 0)));
+        assert!(control_assign(8, 10, 11, &mut m, false));
+        assert_eq!(m[11], (8, 10));
+
+        let mut o = Options { control_config_pad: 4, ..Options::default() };
+        mapping_store(&mut o.custom_mapping_pad, &m);
+        let slots = control_slots(&[], Some(&o), false);
+        assert_eq!((slots["BRAKE"], slots["IN_ZONE"]), ((8, 2), (8, 10)));
+
+        let in_zone_bit = 1u32 << PAD_ACTS.iter().position(|&a| a == "IN_ZONE").unwrap();
+        let lb_only = PadState::new([0.0; 4], [0.0; 2], 1 << 2);
+        assert_eq!(pad_acts_down(&lb_only, &slots) & in_zone_bit, 0);
+        assert!((pad_analog(&lb_only, &slots, "BRAKE") - 1.0).abs() < 1e-4);
+
+        let r3_only = PadState::new([0.0; 4], [0.0; 2], 1 << 10);
+        assert_eq!(pad_acts_down(&r3_only, &slots) & in_zone_bit, in_zone_bit);
+        assert!(pad_analog(&r3_only, &slots, "BRAKE").abs() < 1e-4);
+    }
+
     /// The 100 % save's own mapping, by slot (the importer's listing).
     fn custom_100() -> SlotMap {
         let mut m: SlotMap = [(0, 0); 74];

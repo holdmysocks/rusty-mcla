@@ -3352,6 +3352,10 @@ impl App {
         if p(3) && !(self.hyd_on && self.game.hydraulics) {
             self.flash = true;
         }
+        // (xenon_controls_trigger: LB is IN_ZONE when the disc controller maps are absent)
+        if p(4) {
+            self.fire_ability = true;
+        }
         if p(5) {
             self.camera_button(true);
         }
@@ -3935,12 +3939,9 @@ impl App {
         crate::ticktimes::mark(crate::ticktimes::S::Other);
         self.fl_stream_ms += t_stream.elapsed().as_secs_f32() * 1000.0;
         // special abilities (real time); Zone slows the whole simulation down
+        // (pad input comes from `gamepad_buttons`: IN_ZONE through the active controller map,
+        // F-39212, or LB in the fallback layout when the disc controller maps are absent)
         let mut fire = std::mem::take(&mut self.fire_ability);
-        if let Some(g) = self.gamepad.as_ref() {
-            if let Some(pad) = active_pad(g, self.pad_id) {
-                fire |= pad.pressed(pads::Button::LeftShoulder);
-            }
-        }
         // (N-VP-1: nothing fires on the grid before GO - abilities and power-ups wait for the race)
         if self.game.race.as_ref().map_or(false, |r| r.countdown > 0.0) {
             fire = false;
