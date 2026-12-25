@@ -19,6 +19,7 @@ This file is only the guide to the workspace itself.
 | `tools/` | Python helpers: `xsh.py` (Xbox 360 shader microcode disassembler), `xs2wgsl.py` (both are the Python reference of `crates/shaders`), recomp readers (`recomp_*.py`, `gfx_trace.py`, `gpu_trace.py`, `guestmem.py`), vehicle reference models and comparers (`*_reference.py`, `veh_*.py`), save tools (`import_mc4_save.py`, `ps3dec.py`, `mc4save/`), audio/video converters (`convert_audio.py`, `convert_video.py`) |
 | `vendor/wgpu-hal` | wgpu-hal 24.0.4 (MIT / Apache-2.0) used through `[patch.crates-io]`, with a disk cache for DX12's compiled shaders; what changed: `vendor/wgpu-hal/MCLA_PATCH.md` |
 | `data/` | `tune_schema.txt`, `native_names.tsv`, `shader_param_names.json` |
+| `VEHICLE_TUNING.md` | Per-car `.r50` physics tuning format, field offsets, and cut GT-R resolution order |
 | `names.txt` | Recovered archive entry names (for `mcla-tool`) |
 
 Details of every crate, subcommand and tool: `../docs/FORMATS_TOOLS.md`.

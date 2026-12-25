@@ -863,20 +863,100 @@ pub fn kit_allows(primary: &str, wide: bool) -> bool {
     }
 }
 
+/// Whether a parsed vehicle `.r50` is the disc's unfilled template (missing `vehSim`/`vehGyro`,
+/// zero body size or inertia, or all forward gears equal to `4.0`) rather than a finished tune.
+pub fn is_template_tune(res: &mcla_formats::rsc::Resource) -> bool {
+    let Some(sim) = mcla_formats::rage::simtune::SimTunes::parse(res) else {
+        return true;
+    };
+    let s = &sim.base.s;
+    if s.size_x <= 0.0 || s.size_y <= 0.0 || s.size_z <= 0.0 || s.inertia_x <= 0.0 || s.inertia_y <= 0.0 || s.inertia_z <= 0.0 {
+        return true;
+    }
+    if let Some(vt) = mcla_formats::rage::vehtune::VehTune::parse(res) {
+        if vt.engine.gears.len() >= 2 && vt.engine.gears.iter().all(|&g| (g - 4.0).abs() < 1e-4) {
+            return true;
+        }
+    }
+    false
+}
+
+fn r50_files(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("r50")))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Select the `.r50` tuning file(s) for `name`:
+/// - Cut GT-R (`catalog::CUT_GTR`): prefer the first non-template `.r50` in `mod_r50` (loaded mod
+///   overlays), then in `own` (`car_dir`); fall back to the donor (`vp_aud_r8_08`) only when absent,
+///   unreadable, or still the disc's unfilled template.
+/// - Mod cars with `donors.tune`: the donor's tuning wins unconditionally (`manifest.md` row 4).
+/// - All other cars: `own`.
+fn resolve_tune_r50_with_overlay(car_dir: &Path, name: &str, own: Vec<PathBuf>, mod_r50: &[PathBuf], log_choice: bool) -> Vec<PathBuf> {
+    let Some(donor) = crate::catalog::tune_donor(name) else {
+        return own;
+    };
+    if name.eq_ignore_ascii_case(crate::catalog::CUT_GTR) {
+        for (source, path) in mod_r50.iter().map(|p| ("mod", p)).chain(own.iter().map(|p| ("data", p))) {
+            if let Ok(res) = load_resource_file(path) {
+                if !is_template_tune(&res) {
+                    if log_choice {
+                        log::info!("car {}: using own tuning from {} ({})", name, source, path.display());
+                    }
+                    return vec![path.clone()];
+                }
+            }
+        }
+        let reason = if mod_r50.is_empty() && own.is_empty() { "no .r50 found" } else { "unfilled template .r50" };
+        let theirs = r50_files(&car_dir.with_file_name(donor));
+        if !theirs.is_empty() {
+            if log_choice {
+                log::info!("car {}: tuning of {} ({})", name, donor, reason);
+            }
+            return theirs;
+        }
+        return own;
+    }
+    let donor_dir = if crate::modcars::is_mod_car(name) { crate::modcars::disc_vehicle_dir(donor).unwrap_or_default() } else { car_dir.with_file_name(donor) };
+    let theirs = r50_files(&donor_dir);
+    if !theirs.is_empty() {
+        if log_choice {
+            log::info!("car {}: tuning of {}", name, donor);
+        }
+        return theirs;
+    }
+    own
+}
+
+fn resolve_tune_r50(car_dir: &Path, name: &str, own: Vec<PathBuf>, log_choice: bool) -> Vec<PathBuf> {
+    let mut mod_r50 = Vec::new();
+    if name.eq_ignore_ascii_case(crate::catalog::CUT_GTR) {
+        if let Some(set) = crate::modfs::set() {
+            for f in set.list_dir(&format!("resources/vehicle/{}", name.to_ascii_lowercase())) {
+                if f.rel().to_ascii_lowercase().ends_with(".r50") {
+                    if let Some(p) = f.disk_path().filter(|p| p.is_file()) {
+                        mod_r50.push(p);
+                    }
+                }
+            }
+            mod_r50.sort();
+        }
+    }
+    resolve_tune_r50_with_overlay(car_dir, name, own, &mod_r50, log_choice)
+}
+
 /// A car's AI tuning (the .r50 files of its folder, or of its tuning donor's) without building the car: the racer of a
 /// cruising man exists before his car does (docs/reference/ai/cruise_streamed_out.md, phase B).
 pub fn load_aitunes(car_dir: &Path) -> Option<std::sync::Arc<mcla_formats::rage::aitune::AiTunes>> {
     let name = car_dir.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let mut r50: Vec<PathBuf> = std::fs::read_dir(car_dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().map_or(false, |x| x == "r50")).collect();
-    if let Some(donor) = crate::catalog::tune_donor(&name) {
-        let donor_dir = if crate::modcars::is_mod_car(&name) { crate::modcars::disc_vehicle_dir(donor).unwrap_or_default() } else { car_dir.with_file_name(donor) };
-        if let Ok(rd) = std::fs::read_dir(donor_dir) {
-            let theirs: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map_or(false, |x| x == "r50")).collect();
-            if !theirs.is_empty() {
-                r50 = theirs;
-            }
-        }
-    }
+    let r50 = resolve_tune_r50(car_dir, &name, r50_files(car_dir), false);
     r50.iter().find_map(|p| load_resource_file(p).ok().and_then(|res| mcla_formats::rage::aitune::AiTunes::parse(&res))).map(std::sync::Arc::new)
 }
 
@@ -896,18 +976,10 @@ pub fn load_car(assets: &Assets, car_dir: &Path) -> Result<CarAsset> {
             _ => {}
         }
     }
-    // (a car that drives on another's tuning file: catalog::tune_donor)
-    if let Some(donor) = crate::catalog::tune_donor(&name) {
-        // (a mod car's donor is a disc car: modcars.rs)
-        let donor_dir = if crate::modcars::is_mod_car(&name) { crate::modcars::disc_vehicle_dir(donor).unwrap_or_default() } else { car_dir.with_file_name(donor) };
-        if let Ok(rd) = std::fs::read_dir(donor_dir) {
-            let theirs: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map_or(false, |x| x == "r50")).collect();
-            if !theirs.is_empty() {
-                log::info!("car {}: tuning of {}", name, donor);
-                r50 = theirs;
-            }
-        }
-    }
+    r50.sort();
+    // (a car that drives on another's tuning file: catalog::tune_donor; the cut GT-R uses its own
+    // non-template `.r50` when present in a mod overlay or data folder before falling back to the R8)
+    r50 = resolve_tune_r50(car_dir, &name, r50, true);
     // "_dub" editions only ship the parts that differ; everything else comes from the parent car
     let mut parent_files: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     let mut parent_r83: Vec<PathBuf> = Vec::new();
@@ -933,6 +1005,13 @@ pub fn load_car(assets: &Assets, car_dir: &Path) -> Result<CarAsset> {
     }
     let tune = r50.iter().find_map(|p| load_resource_file(p).ok().and_then(|res| mcla_formats::rage::vehtune::VehTune::parse(&res)));
     let mut simtune = r50.iter().find_map(|p| load_resource_file(p).ok().and_then(|res| mcla_formats::rage::simtune::SimTunes::parse(&res)));
+    if name.eq_ignore_ascii_case(crate::catalog::CUT_GTR) {
+        if let Some(s) = simtune.as_ref() {
+            if s.fender_edge[0][0] <= 0.0 && s.fender_edge[1][0] <= 0.0 {
+                log::warn!("car {}: custom .r50 has zero FenderEdge; wheel half-track will fall back to model positions", name);
+            }
+        }
+    }
     let vehmods = r50.iter().find_map(|p| load_resource_file(p).ok().and_then(|res| crate::tunebuild::VehMods::parse(&res))).map(std::sync::Arc::new);
     // (the car's stock set-up decides its wheels, as it does in the original for every car)
     let fit = simtune.as_mut().and_then(|s| {
@@ -2243,5 +2322,220 @@ mod tests {
             }
         }
         println!("{with} of {total} cars have needle clips, {upgrades} add-on gauges with theirs");
+    }
+
+    /// Build a synthetic big-endian `MCLR` vehicle `.r50` in memory (no game data) with `vehSim`,
+    /// optional `vehGyro`, `vehModel`, and optional unnamed `VehTune` engine/gear table.
+    fn build_synth_r50(size: [f32; 3], inertia: [f32; 3], fender_edge: [f32; 4], gears: &[f32], include_gyro: bool) -> Vec<u8> {
+        let mut buf = vec![0u8; 0x1000];
+        let put_u32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_be_bytes());
+        let put_f32 = |b: &mut [u8], o: usize, v: f32| put_u32(b, o, v.to_bits());
+        let put_ptr = |b: &mut [u8], o: usize, target: usize| put_u32(b, o, 0x5000_0000 | target as u32);
+        let put_str = |b: &mut [u8], o: usize, s: &str| {
+            b[o..o + s.len()].copy_from_slice(s.as_bytes());
+            b[o + s.len()] = 0;
+        };
+
+        let s_name = 0x900;
+        let s_sim = 0x920;
+        let s_gyro = 0x930;
+        let s_model = 0x940;
+        put_str(&mut buf, s_name, "vp_nsn_gtr_08_base");
+        put_str(&mut buf, s_sim, "vehSim");
+        put_str(&mut buf, s_gyro, "vehGyro");
+        put_str(&mut buf, s_model, "vehModel");
+
+        let wf = 0x500;
+        let wb = 0x580;
+        let eng = 0x600;
+        let tr = 0x680;
+        let sim = 0x100;
+        let gyro = 0x300;
+        let model = 0x400;
+        let vt = 0x700;
+
+        // vehWheelTune front / back
+        for w in [wf, wb] {
+            put_f32(&mut buf, w + 4, 0.30);
+            put_f32(&mut buf, w + 8, 0.25);
+            put_f32(&mut buf, w + 116, 2.5);
+            put_f32(&mut buf, w + 120, 2.3);
+        }
+        // vehEngineTune
+        put_f32(&mut buf, eng + 4, 480.0);
+        put_f32(&mut buf, eng + 8, 800.0);
+        put_f32(&mut buf, eng + 12, 6400.0);
+        put_f32(&mut buf, eng + 16, 7000.0);
+        // vehTransTune
+        put_u32(&mut buf, tr, 8);
+        put_f32(&mut buf, tr + 4, 30.0);
+        put_f32(&mut buf, tr + 8, 35.0);
+        put_f32(&mut buf, tr + 12, 195.0);
+        // vehSim
+        put_ptr(&mut buf, sim + 4, s_name);
+        put_ptr(&mut buf, sim + 8, s_sim);
+        for (i, &v) in size.iter().enumerate() {
+            put_f32(&mut buf, sim + 64 + i * 4, v);
+        }
+        for (i, &v) in inertia.iter().enumerate() {
+            put_f32(&mut buf, sim + 80 + i * 4, v);
+        }
+        put_f32(&mut buf, sim + 112, 1740.0);
+        put_u32(&mut buf, sim + 132, 2);
+        put_ptr(&mut buf, sim + 136, wf);
+        put_ptr(&mut buf, sim + 140, wb);
+        put_ptr(&mut buf, sim + 144, eng);
+        put_ptr(&mut buf, sim + 148, tr);
+        // vehGyro
+        put_ptr(&mut buf, gyro + 4, s_name);
+        put_ptr(&mut buf, gyro + 8, s_gyro);
+        put_f32(&mut buf, gyro + 24, 1.0);
+        // vehModel
+        put_ptr(&mut buf, model + 4, s_name);
+        put_ptr(&mut buf, model + 8, s_model);
+        for (i, &v) in fender_edge.iter().enumerate() {
+            put_f32(&mut buf, model + 88 + i * 4, v);
+        }
+
+        // Root pointer table at +0x50
+        let mut slot = 0x50;
+        put_ptr(&mut buf, slot, sim);
+        slot += 4;
+        if include_gyro {
+            put_ptr(&mut buf, slot, gyro);
+            slot += 4;
+        }
+        put_ptr(&mut buf, slot, model);
+        slot += 4;
+        if !gears.is_empty() {
+            put_f32(&mut buf, vt, 85.0);
+            put_f32(&mut buf, vt + 44, 3.2);
+            for (i, &g) in gears.iter().enumerate() {
+                put_f32(&mut buf, vt + 48 + i * 4, g);
+            }
+            put_ptr(&mut buf, slot, vt);
+        }
+
+        let mut out = Vec::with_capacity(16 + buf.len());
+        out.extend_from_slice(b"MCLR");
+        out.extend_from_slice(&50u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(buf.len() as u32).to_le_bytes());
+        out.extend_from_slice(&buf);
+        out
+    }
+
+    fn parse_mclr(bytes: &[u8]) -> mcla_formats::rsc::Resource {
+        let data = bytes[16..].to_vec();
+        let vs = data.len();
+        mcla_formats::rsc::Resource { rtype: 50, flags: 0, virtual_size: vs, physical_size: 0, data }
+    }
+
+    #[test]
+    fn template_tune_detection() {
+        // Disc-style unfilled template: zero size and inertia.
+        let tpl_zero = build_synth_r50([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0; 4], &[], true);
+        assert!(super::is_template_tune(&parse_mclr(&tpl_zero)));
+
+        // Non-zero size, zero inertia: still rejected as template.
+        let tpl_inertia = build_synth_r50([1.9, 1.37, 4.65], [0.0, 0.0, 0.0], [0.95, 1.0, 0.96, 1.02], &[3.4, 2.2, 1.6], true);
+        assert!(super::is_template_tune(&parse_mclr(&tpl_inertia)));
+
+        // Non-zero size and inertia, but every forward gear is still 4.0: rejected.
+        let tpl_gears = build_synth_r50([1.9, 1.37, 4.65], [1.0, 2.0, 3.0], [0.95, 1.0, 0.96, 1.02], &[4.0; 20], true);
+        assert!(super::is_template_tune(&parse_mclr(&tpl_gears)));
+
+        // Missing vehGyro: fails SimTunes::parse, rejected.
+        let no_gyro = build_synth_r50([1.9, 1.37, 4.65], [1.0, 2.0, 3.0], [0.95, 1.0, 0.96, 1.02], &[3.4, 2.2, 1.6], false);
+        assert!(super::is_template_tune(&parse_mclr(&no_gyro)));
+
+        // Valid custom GT-R tune: accepted.
+        let custom = build_synth_r50([1.9, 1.37, 4.65], [1.0, 2.0, 3.0], [0.95, 1.0, 0.96, 1.02], &[3.4, 2.2, 1.6, 1.2, 0.98, 0.79], true);
+        assert!(!super::is_template_tune(&parse_mclr(&custom)));
+
+        // Valid custom tune with zero FenderEdge (allowed; load_car logs a warning).
+        let custom_no_fender = build_synth_r50([1.9, 1.37, 4.65], [1.0, 2.0, 3.0], [0.0; 4], &[3.4, 2.2, 1.6], true);
+        assert!(!super::is_template_tune(&parse_mclr(&custom_no_fender)));
+    }
+
+    #[test]
+    fn cut_gtr_tune_resolution_prefers_custom_and_falls_back_to_r8() {
+        let root = std::env::temp_dir().join(format!("mcla_gtr_tune_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let gtr_dir = root.join(crate::catalog::CUT_GTR);
+        let r8_dir = root.join("vp_aud_r8_08");
+        let mod_dir = root.join("mod_overlay");
+        std::fs::create_dir_all(&gtr_dir).unwrap();
+        std::fs::create_dir_all(&r8_dir).unwrap();
+        std::fs::create_dir_all(&mod_dir).unwrap();
+
+        let template = build_synth_r50([0.0; 3], [0.0; 3], [0.0; 4], &[4.0; 6], true);
+        let custom = build_synth_r50([1.9, 1.37, 4.65], [1.0, 2.0, 3.0], [0.95, 1.0, 0.96, 1.02], &[3.4, 2.2, 1.6, 1.2, 0.98, 0.79], true);
+        let r8_file = r8_dir.join("r8.r50");
+        let gtr_tpl = gtr_dir.join("disc_template.r50");
+        let gtr_custom = gtr_dir.join("data_custom.r50");
+        let mod_custom = mod_dir.join("mod_custom.r50");
+        let mod_tpl = mod_dir.join("mod_template.r50");
+
+        std::fs::write(&r8_file, &custom).unwrap();
+        std::fs::write(&gtr_tpl, &template).unwrap();
+        std::fs::write(&gtr_custom, &custom).unwrap();
+        std::fs::write(&mod_custom, &custom).unwrap();
+        std::fs::write(&mod_tpl, &template).unwrap();
+
+        // 1. No GT-R tune anywhere -> falls back to R8.
+        let picked = super::resolve_tune_r50_with_overlay(&gtr_dir, crate::catalog::CUT_GTR, vec![], &[], false);
+        assert_eq!(picked, vec![r8_file.clone()]);
+
+        // 2. Disc template only -> falls back to R8.
+        let picked = super::resolve_tune_r50_with_overlay(&gtr_dir, crate::catalog::CUT_GTR, vec![gtr_tpl.clone()], &[], false);
+        assert_eq!(picked, vec![r8_file.clone()]);
+
+        // 3. Valid custom tune in data folder -> uses own data tune (even alongside template).
+        let picked = super::resolve_tune_r50_with_overlay(&gtr_dir, crate::catalog::CUT_GTR, vec![gtr_tpl.clone(), gtr_custom.clone()], &[], false);
+        assert_eq!(picked, vec![gtr_custom.clone()]);
+
+        // 4. Valid custom tune in mod overlay -> wins over data folder template and R8.
+        let picked = super::resolve_tune_r50_with_overlay(&gtr_dir, crate::catalog::CUT_GTR, vec![gtr_tpl.clone()], &[mod_custom.clone()], false);
+        assert_eq!(picked, vec![mod_custom.clone()]);
+
+        // 5. Template in mod overlay + valid custom in data folder -> skips template, uses data custom.
+        let picked = super::resolve_tune_r50_with_overlay(&gtr_dir, crate::catalog::CUT_GTR, vec![gtr_custom.clone()], &[mod_tpl.clone()], false);
+        assert_eq!(picked, vec![gtr_custom.clone()]);
+
+        // 6. Template in both mod overlay and data folder -> falls back to R8.
+        let picked = super::resolve_tune_r50_with_overlay(&gtr_dir, crate::catalog::CUT_GTR, vec![gtr_tpl], &[mod_tpl], false);
+        assert_eq!(picked, vec![r8_file]);
+
+        // 7. Garage camera donor helper remains intact for unfinished `.garage` merging.
+        assert_eq!(crate::catalog::tune_donor(crate::catalog::CUT_GTR), Some("vp_aud_r8_08"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Confirms across all extracted `vp*` vehicles that only the cut GT-R is classified as a
+    /// template `.r50` (all 60 real cars and 4 bikes pass).
+    #[test]
+    #[ignore = "requires MCLA_DATA_DIR with the user's extracted disc"]
+    fn disc_vp_tunes_only_gtr_is_template() {
+        let dir = std::env::var("MCLA_DATA_DIR").expect("MCLA_DATA_DIR");
+        let root = std::path::Path::new(&dir).join("resources/vehicle");
+        let mut templates = Vec::new();
+        let mut checked = 0usize;
+        for e in std::fs::read_dir(&root).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.starts_with("vp") {
+                continue;
+            }
+            for p in super::r50_files(&e.path()) {
+                let res = super::load_resource_file(&p).unwrap();
+                checked += 1;
+                if super::is_template_tune(&res) {
+                    templates.push(name.clone());
+                }
+            }
+        }
+        assert!(checked >= 65, "checked only {checked} vp* r50 files");
+        assert_eq!(templates, vec![crate::catalog::CUT_GTR]);
     }
 }
