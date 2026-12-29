@@ -621,6 +621,7 @@
   "dyn.upd.err.missing": "The release does not contain what is needed.",
   "dyn.upd.err.unknown_package": "This file is not the game package of any known release. Put the release's manifest.json beside it, or download the package again.",
   "dyn.upd.err.busy": "Another update step is running.",
+  "dyn.upd.err.managed": "RecompLauncher keeps this up to date.",
   "sup.keeping_a": "Keeping the last",
   "dyn.sup.restore": "Restore",
   "sup.dlg_cancel": "Cancel",

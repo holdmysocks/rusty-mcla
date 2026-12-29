@@ -16989,12 +16989,7 @@ pub mod savedir {
     }
 
     pub fn default_dir() -> Option<PathBuf> {
-        let base = if cfg!(windows) {
-            std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-        } else {
-            std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        };
-        base.map(|b| b.join("RustyMCLA").join("saves"))
+        Some(mcla_config::paths::user_data_dir().join("saves"))
     }
 
     /// Set the save folder for this run: `--save-dir`, else the default; with neither the save stays beside the data.

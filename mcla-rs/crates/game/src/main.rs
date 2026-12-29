@@ -4,6 +4,7 @@
 mod ability;
 mod cpuset;
 mod heapcensus;
+mod prepare;
 
 /// (the system allocator; MCLA_HEAP_CENSUS=<s>[,<min KB>] counts the large blocks by call site - heapcensus.rs)
 #[global_allocator]
@@ -18523,6 +18524,10 @@ impl replay::Probe for ReplayProbe<'_> {
 }
 
 fn main() -> std::process::ExitCode {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if prepare::is_prepare(&raw_args) {
+        return prepare::run(&raw_args);
+    }
     hooks::run(run_game)
 }
 

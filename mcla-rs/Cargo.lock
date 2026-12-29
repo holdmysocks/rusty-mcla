@@ -1632,6 +1632,7 @@ dependencies = [
  "mcla-config",
  "mcla-flash",
  "mcla-formats",
+ "mcla-install",
  "mcla-mods",
  "mcla-shaders",
  "memmap2",
