@@ -5,6 +5,8 @@
 ![Status](https://img.shields.io/badge/status-early%20development-orange)
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 An unofficial PC port of *Midnight Club: Los Angeles* (Complete Edition), written in Rust.
 
 ![The Rusty MCLA launcher, ready to play](assets/launcher-home.png)
