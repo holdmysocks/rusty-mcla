@@ -1,10 +1,11 @@
 name: Release
 
 # Builds the launcher (MSVC, static CRT) and the game package, and creates a DRAFT GitHub release holding:
-#   RustyMCLA.exe            the launcher
-#   game-<version>.zip       the game program (mcla.exe) and the licence, extracted by the launcher into game/
-#   manifest.unsigned.json   the release manifest without the launcher signature
-#   SHA256SUMS.txt           checksums of the above
+#   RustyMCLA.exe                       the launcher
+#   game-<version>.zip                  the game program (mcla.exe), recomplauncher.json and notices, extracted by the launcher into game/
+#   RustyMCLA-<version>-Windows-x64.zip flat standalone zip of stage/* for RecompLauncher (preferred over bare RustyMCLA.exe)
+#   manifest.unsigned.json              the release manifest without the launcher signature
+#   SHA256SUMS.txt                      checksums of the above
 # The launcher signature cannot be made here: the private key stays offline. After this workflow, run tools/sign-release.ps1 on
 # your own machine; it signs RustyMCLA.exe, makes the real manifest.json and uploads it to the draft. Then review the draft and publish it.
 # Procedure: docs (LAUNCHER.md, "Release procedure") and BUILDING.md.
@@ -142,20 +143,26 @@ jobs:
           New-Item -ItemType Directory -Force out, stage | Out-Null
           Copy-Item launcher\target\release\rusty-mcla.exe out\RustyMCLA.exe
           Copy-Item mcla-rs\target\release\mcla.exe stage\mcla.exe
+          Copy-Item recomplauncher.json stage\recomplauncher.json
           Copy-Item LICENSE stage\LICENSE
           Copy-Item THIRD-PARTY-NOTICES.md stage\THIRD-PARTY-NOTICES.md
           Copy-Item THIRD-PARTY-NOTICES.md out\THIRD-PARTY-NOTICES.md
           $zip = "out\game-$($env:VERSION).zip"
           Compress-Archive -Path stage\* -DestinationPath $zip -CompressionLevel Optimal
+          $recompZip = "out\RustyMCLA-$($env:VERSION)-Windows-x64.zip"
+          Compress-Archive -Path stage\* -DestinationPath $recompZip -CompressionLevel Optimal
 
-          # what the launcher's installer expects: mcla.exe at the top level, nothing in sub-folders
+          # what the launcher's installer and RecompLauncher expect: mcla.exe and recomplauncher.json at the top level, nothing in sub-folders
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
-          $names = $z.Entries | ForEach-Object { $_.FullName }
-          $z.Dispose()
-          Write-Host "game package entries: $($names -join ', ')"
-          if ($names -notcontains 'mcla.exe') { throw "mcla.exe is not at the top level of the game package" }
-          if ($names | Where-Object { $_ -match '[\\/]' }) { throw "the game package must not contain folders" }
+          foreach ($archive in @($zip, $recompZip)) {
+            $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive).Path)
+            $names = $z.Entries | ForEach-Object { $_.FullName }
+            $z.Dispose()
+            Write-Host "$archive entries: $($names -join ', ')"
+            if ($names -notcontains 'mcla.exe') { throw "mcla.exe is not at the top level of $archive" }
+            if ($names -notcontains 'recomplauncher.json') { throw "recomplauncher.json is not at the top level of $archive" }
+            if ($names | Where-Object { $_ -match '[\\/]' }) { throw "$archive must not contain folders" }
+          }
 
           $l = (Get-FileHash -Algorithm SHA256 out\RustyMCLA.exe).Hash.ToLower()
           $g = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
@@ -195,7 +202,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           $ghArgs = @('release', 'create', $env:TAG,
-            "out\RustyMCLA.exe", "out\game-$($env:VERSION).zip", "out\manifest.unsigned.json", "out\SHA256SUMS.txt", "out\THIRD-PARTY-NOTICES.md",
+            "out\RustyMCLA.exe", "out\game-$($env:VERSION).zip", "out\RustyMCLA-$($env:VERSION)-Windows-x64.zip", "out\manifest.unsigned.json", "out\SHA256SUMS.txt", "out\THIRD-PARTY-NOTICES.md",
             '--draft', '--title', "Rusty MCLA $($env:VERSION)", '--notes-file', 'out\release-notes.md', '--target', $env:GITHUB_SHA)
           if ($env:EVENT -eq 'push') { $ghArgs += '--verify-tag' }
           & gh @ghArgs
