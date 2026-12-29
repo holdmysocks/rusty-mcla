@@ -17,6 +17,7 @@ mcla-flash = { path = "../flash" }
 mcla-config = { path = "../config" }
 mcla-shaders = { path = "../shaders" }
 mcla-mods = { path = "../mods" }
+mcla-install = { path = "../install" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 anyhow.workspace = true
 log.workspace = true

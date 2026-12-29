@@ -231,13 +231,24 @@ fn settings_file_choice() {
     assert_eq!(settings_path(Some("x/y.toml")), PathBuf::from("x/y.toml"));
     // (the environment is process-wide: this test is the only one that touches these variables)
     std::env::set_var("RUSTY_MCLA_USER_DIR", "U:/user");
+    std::env::set_var("RECOMPLAUNCHER_DATA", "R:/recomp");
     std::env::remove_var("MCLA_SETTINGS");
     assert_eq!(settings_path(None), PathBuf::from("U:/user/settings.toml"));
     assert_eq!(logs_dir(), PathBuf::from("U:/user/logs"));
+    std::env::remove_var("RUSTY_MCLA_USER_DIR");
+    assert_eq!(user_data_dir(), PathBuf::from("R:/recomp"));
+    assert_eq!(settings_path(None), PathBuf::from("R:/recomp/settings.toml"));
+    assert_eq!(logs_dir(), PathBuf::from("R:/recomp/logs"));
+    std::env::set_var("RUSTY_MCLA_USER_DIR", "");
+    assert_eq!(user_data_dir(), PathBuf::from("R:/recomp"));
+    std::env::set_var("RECOMPLAUNCHER_DATA", "");
+    assert_ne!(user_data_dir(), PathBuf::from("R:/recomp"));
+    std::env::set_var("RUSTY_MCLA_USER_DIR", "U:/user");
     std::env::set_var("MCLA_SETTINGS", "E:/s.toml");
     assert_eq!(settings_path(None), PathBuf::from("E:/s.toml"));
     assert_eq!(settings_path(Some("F:/f.toml")), PathBuf::from("F:/f.toml"));
     std::env::remove_var("MCLA_SETTINGS");
+    std::env::remove_var("RECOMPLAUNCHER_DATA");
     std::env::remove_var("RUSTY_MCLA_USER_DIR");
 }
 

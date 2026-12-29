@@ -111,6 +111,17 @@ struct Shared {
     done: Option<DoneView>,
 }
 
+pub const MANAGED_MSG: &str = "RecompLauncher keeps this up to date";
+
+/// True when RecompLauncher owns installing and updating this build (`RECOMPLAUNCHER=1`).
+pub fn managed_by_recomplauncher() -> bool {
+    managed_from(std::env::var_os("RECOMPLAUNCHER").as_deref())
+}
+
+fn managed_from(v: Option<&std::ffi::OsStr>) -> bool {
+    v == Some(std::ffi::OsStr::new("1"))
+}
+
 #[derive(Clone)]
 pub struct Updater {
     inner: Arc<Mutex<Shared>>,
@@ -119,6 +130,8 @@ pub struct Updater {
     root: PathBuf,
     user_dir: PathBuf,
     exe: PathBuf,
+    /// True when `RECOMPLAUNCHER=1` disables self-update / download / release-check actions.
+    managed: bool,
     /// how many save backups to keep (`backups_keep` of launcher.json; the save manager changes it)
     keep: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -144,13 +157,22 @@ fn release_view(r: &Release) -> ReleaseView {
 
 impl Updater {
     pub fn new(user_dir: &Path, root: &Path, exe: &Path) -> Updater {
+        Self::new_with_managed(user_dir, root, exe, managed_by_recomplauncher())
+    }
+
+    fn new_with_managed(user_dir: &Path, root: &Path, exe: &Path, managed: bool) -> Updater {
         let cfg = Arc::new(ReleaseConfig::from_env(env!("CARGO_PKG_VERSION")));
-        logging::info(&format!("update source: {} (api {})", cfg.repo, cfg.api_base));
-        let releases = match Http::new(cfg.clone()) {
-            Ok(http) => Some(Releases::new(http, user_dir.join("cache"))),
-            Err(e) => {
-                logging::error(&format!("update system disabled: {e}"));
-                None
+        let releases = if managed {
+            logging::info(&format!("update system disabled: {MANAGED_MSG}"));
+            None
+        } else {
+            logging::info(&format!("update source: {} (api {})", cfg.repo, cfg.api_base));
+            match Http::new(cfg.clone()) {
+                Ok(http) => Some(Releases::new(http, user_dir.join("cache"))),
+                Err(e) => {
+                    logging::error(&format!("update system disabled: {e}"));
+                    None
+                }
             }
         };
         let cached = releases.as_ref().map(|r| r.cached());
@@ -161,12 +183,18 @@ impl Updater {
             root: root.to_path_buf(),
             user_dir: user_dir.to_path_buf(),
             exe: exe.to_path_buf(),
+            managed,
             keep: Arc::new(std::sync::atomic::AtomicUsize::new(mcla_updater::backup::KEEP_DEFAULT)),
         };
         if let Some(c) = cached {
             u.set_checked(c);
         }
         u
+    }
+
+    fn managed_error(&self, job: &str) {
+        logging::info(&format!("update job {job} skipped: {MANAGED_MSG}"));
+        lock(self).error = Some(ErrorView { code: "managed".into(), detail: MANAGED_MSG.into(), job: job.into(), reset_at: None });
     }
 
     pub fn set_keep(&self, n: usize) {
@@ -233,10 +261,10 @@ impl Updater {
         }
         StatusView {
             busy: s.busy,
-            check: CheckView { state: s.check_state.clone(), checked_at: s.last.as_ref().map(|c| c.checked_at).unwrap_or(0), enabled: settings.check_updates },
+            check: CheckView { state: s.check_state.clone(), checked_at: s.last.as_ref().map(|c| c.checked_at).unwrap_or(0), enabled: settings.check_updates && !self.managed },
             release: s.release_view.clone(),
             manifest_error: s.last.as_ref().and_then(|c| c.manifest_error.clone()),
-            plan: plan_v,
+            plan: if self.managed { None } else { plan_v },
             installed: InstalledView { launcher: inst.launcher.clone(), game_version: inst.game_version.clone(), game_data_version: inst.game_data_version, built_data_version: inst.built_data_version },
             progress: s.progress.clone(),
             error: s.error.clone(),
@@ -253,6 +281,10 @@ impl Updater {
 
     /// Starts a check (conditional request). `auto` = the start-up check: it does nothing when `check_updates` is off.
     pub fn check(&self, auto: bool, enabled: bool) {
+        if self.managed {
+            logging::info(&format!("update check disabled: {MANAGED_MSG}"));
+            return;
+        }
         if auto && !enabled {
             logging::info("update check on start is switched off");
             return;
@@ -278,6 +310,9 @@ impl Updater {
     }
 
     pub async fn list(&self) -> Result<Vec<ReleaseRow>, ErrorView> {
+        if self.managed {
+            return Err(ErrorView { code: "managed".into(), detail: MANAGED_MSG.into(), job: "list".into(), reset_at: None });
+        }
         let Some(r) = &self.releases else { return Err(ErrorView { code: "io".into(), detail: "update system unavailable".into(), job: "list".into(), reset_at: None }) };
         let have = package::read_record(&self.root).map(|x| x.version);
         match r.list(20).await {
@@ -356,6 +391,10 @@ impl Updater {
     /// UPDATE NOW: game first (the launcher can be restarted only once), then the launcher; when the running launcher is older than the
     /// release's `min_launcher_version` the launcher alone comes first and the game follows on the next check.
     pub fn update_now(&self, app: tauri::AppHandle, backup: bool, skipped: Option<String>) {
+        if self.managed {
+            self.managed_error("update");
+            return;
+        }
         let Ok(cancel) = self.begin("update") else { return };
         let me = self.clone();
         logging::info("UPDATE NOW pressed");
@@ -405,6 +444,10 @@ impl Updater {
 
     /// First run, step 1: the game package of the latest release (no launcher self-update: the user just got the latest launcher).
     pub fn setup_game(&self, check_first: bool) {
+        if self.managed {
+            self.managed_error("setup");
+            return;
+        }
         let Ok(cancel) = self.begin("setup") else { return };
         let me = self.clone();
         logging::info("game package requested (first run)");
@@ -441,6 +484,10 @@ impl Updater {
 
     /// "Install a specific version": the game package of that release (the launcher stays as it is).
     pub fn install_tag(&self, tag: String, backup: bool) {
+        if self.managed {
+            self.managed_error("version");
+            return;
+        }
         let Ok(cancel) = self.begin("version") else { return };
         let me = self.clone();
         logging::info(&format!("install a specific version: {tag}"));
@@ -467,6 +514,10 @@ impl Updater {
 
     /// A game package the user already has (a zip chosen in the file dialog), verified exactly like a download.
     pub fn use_local_package(&self, path: String, backup: bool) {
+        if self.managed {
+            self.managed_error("package");
+            return;
+        }
         let Ok(cancel) = self.begin("package") else { return };
         let me = self.clone();
         logging::info(&format!("local game package chosen: {path}"));
@@ -541,4 +592,47 @@ pub struct Links {
     pub repo: String,
     pub releases: String,
     pub issues: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn managed_flag_detection() {
+        assert!(managed_from(Some(OsStr::new("1"))));
+        assert!(!managed_from(Some(OsStr::new("0"))));
+        assert!(!managed_from(Some(OsStr::new("true"))));
+        assert!(!managed_from(Some(OsStr::new(""))));
+        assert!(!managed_from(None));
+    }
+
+    #[test]
+    fn managed_updater_blocks_checks_and_jobs() {
+        let dir = std::env::temp_dir().join(format!("mcla_updater_managed_test_{}", std::process::id()));
+        let u = Updater::new_with_managed(&dir, &dir, &dir.join("RustyMCLA.exe"), true);
+        let st = u.status(&Settings::default());
+        assert!(!st.check.enabled);
+        assert!(st.plan.is_none());
+
+        u.check(false, true);
+        assert_eq!(u.status(&Settings::default()).busy, "idle");
+
+        let list_err = tauri::async_runtime::block_on(u.list()).unwrap_err();
+        assert_eq!(list_err.code, "managed");
+        assert_eq!(list_err.detail, MANAGED_MSG);
+
+        u.setup_game(true);
+        let err = u.status(&Settings::default()).error.unwrap();
+        assert_eq!(err.code, "managed");
+        assert_eq!(err.detail, MANAGED_MSG);
+        assert_eq!(err.job, "setup");
+
+        u.install_tag("v0.26.0".into(), true);
+        assert_eq!(u.status(&Settings::default()).error.unwrap().job, "version");
+
+        u.use_local_package("game.zip".into(), true);
+        assert_eq!(u.status(&Settings::default()).error.unwrap().job, "package");
+    }
 }

@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 pub const APP_DIR: &str = "RustyMCLA";
 
 /// `%LOCALAPPDATA%\RustyMCLA` (Windows), `~/Library/Application Support/RustyMCLA` (macOS), `$XDG_DATA_HOME` or `~/.local/share` + `/RustyMCLA`.
-/// `RUSTY_MCLA_USER_DIR` replaces it (tests and checks never touch the real settings, saves and logs; the launcher honours it too).
+/// `RUSTY_MCLA_USER_DIR` (or `RECOMPLAUNCHER_DATA`, when set) replaces it (tests, checks and RecompLauncher never touch the real settings, saves and logs; the launcher honours it too).
 pub fn user_data_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("RUSTY_MCLA_USER_DIR") {
+    if let Some(p) = std::env::var_os("RUSTY_MCLA_USER_DIR").filter(|p| !p.is_empty()) {
+        return PathBuf::from(p);
+    }
+    if let Some(p) = std::env::var_os("RECOMPLAUNCHER_DATA").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
     }
     let base = if cfg!(windows) {
