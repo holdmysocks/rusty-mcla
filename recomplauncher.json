@@ -1,0 +1,717 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "holdmysocks/rusty-mcla",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your Xbox 360 disc image (.iso) of Midnight Club: Los Angeles - Complete Edition (USA, Europe)",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "545407F8"
+        ],
+        "xdvdfs": "default.xex"
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "mcla.exe"
+    ],
+    "args": [
+      "--data",
+      "{data}/data/cache",
+      "--settings",
+      "{data}/settings.toml",
+      "--save-dir",
+      "{data}/saves"
+    ],
+    "env": {
+      "RUSTY_MCLA_USER_DIR": "{data}"
+    },
+    "opens": "game"
+  },
+  "prepare": {
+    "program": [
+      "mcla.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--data",
+      "{data}"
+    ],
+    "label": "Building game data, audio, video and shaders from your disc",
+    "done": [
+      "{data}/manifest.local.json"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/settings.toml"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "window_mode",
+      "label": "Window Mode",
+      "group": "Display",
+      "help": "Choose a window, borderless fullscreen, or exclusive fullscreen.",
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/window_mode": "\"windowed\""
+          }
+        },
+        {
+          "label": "Borderless",
+          "set": {
+            "display/window_mode": "\"borderless\""
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/window_mode": "\"fullscreen\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/window_mode": "\"windowed\""
+      }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "The window size in Windowed mode. Borderless and fullscreen use your monitor.",
+      "choices": [
+        {
+          "label": "1280 x 720",
+          "set": {
+            "display/resolution": "\"1280x720\""
+          }
+        },
+        {
+          "label": "1600 x 900",
+          "set": {
+            "display/resolution": "\"1600x900\""
+          }
+        },
+        {
+          "label": "1920 x 1080",
+          "set": {
+            "display/resolution": "\"1920x1080\""
+          }
+        },
+        {
+          "label": "2560 x 1440",
+          "set": {
+            "display/resolution": "\"2560x1440\""
+          }
+        },
+        {
+          "label": "3840 x 2160",
+          "set": {
+            "display/resolution": "\"3840x2160\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/resolution": "\"1600x900\""
+      },
+      "when": {
+        "display/window_mode": "\"windowed\""
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Display",
+      "help": "Wait for your display's refresh to prevent screen tearing.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "display/vsync": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "display/vsync": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "display/vsync": "true"
+      }
+    },
+    {
+      "id": "fps_cap",
+      "label": "Frame Rate Limit",
+      "group": "Display",
+      "help": "Cap the frame rate, or leave it uncapped.",
+      "choices": [
+        {
+          "label": "Unlimited",
+          "set": {
+            "display/fps_cap": "0"
+          }
+        },
+        {
+          "label": "30 FPS",
+          "set": {
+            "display/fps_cap": "30"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "display/fps_cap": "60"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "display/fps_cap": "120"
+          }
+        },
+        {
+          "label": "144 FPS",
+          "set": {
+            "display/fps_cap": "144"
+          }
+        },
+        {
+          "label": "240 FPS",
+          "set": {
+            "display/fps_cap": "240"
+          }
+        }
+      ],
+      "defaults": {
+        "display/fps_cap": "0"
+      }
+    },
+    {
+      "id": "render_scale",
+      "label": "Render Scale",
+      "group": "Display",
+      "help": "Draw the 3D scene above window resolution and filter it down; menus stay native.",
+      "choices": [
+        {
+          "label": "1.0x",
+          "set": {
+            "display/render_scale": "1.0"
+          }
+        },
+        {
+          "label": "1.25x",
+          "set": {
+            "display/render_scale": "1.25"
+          }
+        },
+        {
+          "label": "1.5x",
+          "set": {
+            "display/render_scale": "1.5"
+          }
+        },
+        {
+          "label": "1.75x",
+          "set": {
+            "display/render_scale": "1.75"
+          }
+        },
+        {
+          "label": "2.0x",
+          "set": {
+            "display/render_scale": "2.0"
+          }
+        }
+      ],
+      "defaults": {
+        "display/render_scale": "1.0"
+      }
+    },
+    {
+      "id": "fps_monitor",
+      "label": "Performance Overlay",
+      "group": "Display",
+      "help": "Show frames per second, or both FPS and frame time.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "display/fps_monitor": "\"off\""
+          }
+        },
+        {
+          "label": "FPS",
+          "set": {
+            "display/fps_monitor": "\"fps\""
+          }
+        },
+        {
+          "label": "FPS & Frame Time",
+          "set": {
+            "display/fps_monitor": "\"frame_time\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/fps_monitor": "\"off\""
+      }
+    },
+    {
+      "id": "backend",
+      "label": "Graphics API",
+      "group": "Graphics",
+      "help": "Auto picks Vulkan when available and falls back to DirectX 12.",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "display/backend": "\"auto\""
+          }
+        },
+        {
+          "label": "Vulkan",
+          "set": {
+            "display/backend": "\"vulkan\""
+          }
+        },
+        {
+          "label": "DirectX 12",
+          "set": {
+            "display/backend": "\"dx12\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/backend": "\"auto\""
+      }
+    },
+    {
+      "id": "aa",
+      "label": "Anti-Aliasing",
+      "group": "Graphics",
+      "help": "Smooth jagged edges, or keep the original game's sample counts.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "display/aa": "\"original\""
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "display/aa": "\"off\""
+          }
+        },
+        {
+          "label": "2x MSAA",
+          "set": {
+            "display/aa": "\"2x\""
+          }
+        },
+        {
+          "label": "4x MSAA",
+          "set": {
+            "display/aa": "\"4x\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/aa": "\"original\""
+      }
+    },
+    {
+      "id": "bloom",
+      "label": "Bloom",
+      "group": "Graphics",
+      "help": "Toggle bright light glow.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "display/bloom": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "display/bloom": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "display/bloom": "true"
+      }
+    },
+    {
+      "id": "dof",
+      "label": "Depth of Field",
+      "group": "Graphics",
+      "help": "Toggle distance blur.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "display/dof": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "display/dof": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "display/dof": "true"
+      }
+    },
+    {
+      "id": "motion_blur",
+      "label": "Motion Blur",
+      "group": "Graphics",
+      "help": "Toggle camera speed blur.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "display/motion_blur": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "display/motion_blur": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "display/motion_blur": "true"
+      }
+    },
+    {
+      "id": "texture_filtering",
+      "label": "Texture Filtering",
+      "group": "Graphics",
+      "help": "Original uses 4x while driving and 16x in menus; 16x forces 16x everywhere.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "display/texture_filtering": "\"original\""
+          }
+        },
+        {
+          "label": "16x Anisotropic",
+          "set": {
+            "display/texture_filtering": "\"16x\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/texture_filtering": "\"original\""
+      }
+    },
+    {
+      "id": "shadow_resolution",
+      "label": "Shadow Resolution",
+      "group": "Graphics",
+      "help": "Multiply the shadow map resolution for sharper shadows.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/shadow_resolution": "\"original\""
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "game/shadow_resolution": "\"2x\""
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "game/shadow_resolution": "\"4x\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/shadow_resolution": "\"original\""
+      }
+    },
+    {
+      "id": "draw_distance",
+      "label": "Draw Distance",
+      "group": "Graphics",
+      "help": "Extend how far the world is drawn.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/draw_distance": "\"original\""
+          }
+        },
+        {
+          "label": "1.5x",
+          "set": {
+            "game/draw_distance": "\"1.5x\""
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "game/draw_distance": "\"2x\""
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "game/draw_distance": "\"3x\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/draw_distance": "\"original\""
+      }
+    },
+    {
+      "id": "detail_level",
+      "label": "Detail Level",
+      "group": "Graphics",
+      "help": "Extend model detail distances; 3x keeps traffic cars at full detail.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/detail_level": "\"original\""
+          }
+        },
+        {
+          "label": "1.5x",
+          "set": {
+            "game/detail_level": "\"1.5x\""
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "game/detail_level": "\"2x\""
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "game/detail_level": "\"3x\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/detail_level": "\"original\""
+      }
+    },
+    {
+      "id": "transmission",
+      "label": "Transmission",
+      "group": "Game",
+      "help": "Use original automatic shifting or manual shifting with a rev limiter.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "game/transmission": "\"automatic\""
+          }
+        },
+        {
+          "label": "Manual",
+          "set": {
+            "game/transmission": "\"manual\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/transmission": "\"automatic\""
+      }
+    },
+    {
+      "id": "intro",
+      "label": "Intro Movies",
+      "group": "Game",
+      "help": "Play the startup videos normally, speed them up, or skip straight to the menu.",
+      "choices": [
+        {
+          "label": "Normal",
+          "set": {
+            "game/intro": "\"normal\""
+          }
+        },
+        {
+          "label": "Fast",
+          "set": {
+            "game/intro": "\"fast\""
+          }
+        },
+        {
+          "label": "Skip",
+          "set": {
+            "game/intro": "\"skip\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/intro": "\"normal\""
+      }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "Text and subtitle language; speech stays in English.",
+      "choices": [
+        {
+          "label": "English",
+          "set": {
+            "game/language": "\"english\""
+          }
+        },
+        {
+          "label": "Spanish",
+          "set": {
+            "game/language": "\"spanish\""
+          }
+        },
+        {
+          "label": "French",
+          "set": {
+            "game/language": "\"french\""
+          }
+        },
+        {
+          "label": "German",
+          "set": {
+            "game/language": "\"german\""
+          }
+        },
+        {
+          "label": "Italian",
+          "set": {
+            "game/language": "\"italian\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/language": "\"english\""
+      }
+    },
+    {
+      "id": "low_memory",
+      "label": "Low Memory Mode",
+      "group": "Game",
+      "help": "For PCs with 8 GB RAM or less: reduces cached unused audio from 256 MB to 64 MB.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/low_memory": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/low_memory": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "game/low_memory": "false"
+      }
+    },
+    {
+      "id": "stick_dead_zone",
+      "label": "Extra Stick Dead Zone (%)",
+      "group": "Game",
+      "help": "Extra analog stick dead zone added before the original game's dead zone.",
+      "slider": {
+        "key": "game/stick_dead_zone",
+        "min": 0,
+        "max": 50,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "game/stick_dead_zone": "0"
+      }
+    }
+  ],
+  "looks": {
+    "graphics_key": "display/backend",
+    "in": "main"
+  },
+  "saves": [
+    "{data}/saves",
+    "{data}/settings.toml"
+  ],
+  "folders": {
+    "saves": [
+      {
+        "path": "{data}/saves"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ],
+    "mods": [
+      {
+        "path": "{data}/data/cache/mods"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "open": "mods"
+    },
+    {
+      "id": "saves",
+      "label": "Saves",
+      "open": "saves"
+    }
+  ],
+  "system": {
+    "windows": {
+      "version": "10"
+    },
+    "minimum": {
+      "os": "Windows 10 or 11",
+      "gpu": "A graphics card with Vulkan or DirectX 12 support"
+    }
+  }
+}
